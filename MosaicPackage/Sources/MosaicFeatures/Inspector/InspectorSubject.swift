@@ -22,17 +22,39 @@ enum InspectorSubject: Equatable {
     /// Node ids whose attention status feeds the Activity row. Exactly
     /// [id] when the kind carries a process, else [].
     var processNodeIDs: [CanvasNodeID]
-    /// Kind-specific read-only rows for the property pool. At most 2 in
-    /// v1 (one kind row + Shortcut). Never more than 4; exceeding 4 is
-    /// a programmer error.
+    /// The agent profile's name, when the tile has one. Display-only:
+    /// never instructions, face style, avatar seed, or color. Whether it
+    /// becomes a pool row is decided in properties(for:), not here.
+    var profileName: String?
+    /// Kind-specific read-only rows for the property pool, in order:
+    /// attribution, Profile, one kind row, Color swatch (sticky only,
+    /// visual — no text value), Size, Shortcut — each omitted when
+    /// inapplicable. At most 5 in practice (an agent member tile with
+    /// a shortcut); never more than 6; exceeding 6 is a programmer
+    /// error.
     var properties: [Property]
 
     struct Property: Equatable {
       var caption: String
       var value: String
+      /// When non-nil, the row renders this fill as a swatch instead
+      /// of text: `value` is then empty and the view hides the value
+      /// field. `swatchLabel` is the VoiceOver-only name (never
+      /// displayed as text).
+      var swatch: MosaicRGBA? = nil
+      var swatchLabel: String? = nil
     }
 
-    init(node: CanvasNode) {
+    /// - Parameters:
+    ///   - workspaceName: the resolved workspace domain name for a member
+    ///     tile, or nil for a free tile. The derivation applies the
+    ///     "Untitled Workspace" fallback before passing it in.
+    ///   - roomName: the resolved current room name for a free tile, or
+    ///     nil for a member tile. The derivation applies the
+    ///     "Untitled Room" fallback before passing it in.
+    ///   The names are used only to build `properties`; they are not
+    ///   stored as fields.
+    init(node: CanvasNode, workspaceName: String?, roomName: String?) {
       id = node.id
       kind = node.kind
       title = node.kind == .agent
@@ -41,8 +63,11 @@ enum InspectorSubject: Equatable {
       primaryPath = Self.primaryPath(for: node)
       gitRootPath = Self.gitRootPath(for: node)
       processNodeIDs = node.kind.carriesProcess ? [node.id] : []
-      properties = Self.properties(for: node)
-      assert(properties.count <= 4, "Tile property pool holds at most 4 rows")
+      profileName = Self.trimmed(node.effectiveProfile?.name)
+      properties = Self.properties(
+        for: node, profileName: profileName,
+        workspaceName: workspaceName, roomName: roomName)
+      assert(properties.count <= 6, "Tile property pool holds at most 6 rows")
     }
 
     /// The tile's "directory" value. One function, one exhaustive switch,
@@ -85,11 +110,35 @@ enum InspectorSubject: Equatable {
       return trimmed(raw)
     }
 
-    /// Kind-specific read-only rows, in order: one kind row, then the
-    /// Shortcut row. Every value is trimmed; an empty value omits the
-    /// row. No other rows exist in v1.
-    static func properties(for node: CanvasNode) -> [Property] {
+    /// Kind-specific read-only rows, in order: attribution, Profile, one
+    /// kind row, Color swatch (sticky only, visual, no text value),
+    /// Size, then the Shortcut row.
+    /// Every value is trimmed; an empty value omits the row.
+    /// The Profile row appears only when it adds information: the name
+    /// slot already uses profileTitle, so when the tile's own title is
+    /// empty or already is the profile name, the name slot already shows
+    /// it and a Profile row would duplicate it. The rule lives here, in
+    /// the derivation, because render cannot recover the tile's own
+    /// title from the subject (an agent tile's subject title is its
+    /// profileTitle, not its own title).
+    /// Attribution is exactly one row: Workspace for a member tile,
+    /// Room for a free tile. Position is deliberately absent: the origin
+    /// changes on every drag, and putting it in the subject would
+    /// re-render the pane continuously while dragging; size changes
+    /// only on resize, so it is stable.
+    static func properties(
+      for node: CanvasNode, profileName: String?,
+      workspaceName: String?, roomName: String?
+    ) -> [Property] {
       var properties: [Property] = []
+      if let workspaceName {
+        properties.append(Property(caption: "Workspace", value: workspaceName))
+      } else if let roomName {
+        properties.append(Property(caption: "Room", value: roomName))
+      }
+      if let profileName, !node.title.isEmpty, node.title != profileName {
+        properties.append(Property(caption: "Profile", value: profileName))
+      }
       switch node.kind {
       case .agent:
         if let config = AgentTileConfiguration.parse(content: node.content) {
@@ -103,14 +152,30 @@ enum InspectorSubject: Equatable {
         if let base = trimmed(GitTileConfiguration.parse(content: node.content).baseRef) {
           properties.append(Property(caption: "Base branch", value: base))
         }
-      case .note, .sticky, .text, .terminal, .web, .image, .code, .rain,
+      case .sticky:
+        // Sticky color IS the tile's body color, so it is defining
+        // information, not decoration. Nil reads as standard. The row
+        // is a visual swatch, not text: the title survives only as
+        // the swatch's VoiceOver label.
+        let color = node.stickyColor ?? .standard
+        properties.append(Property(caption: "Color", value: "", swatch: color.fill, swatchLabel: color.title))
+      case .note, .text, .terminal, .web, .image, .code, .rain,
         .drops, .noise, .windowStream, .placeholder:
         break
       }
+      properties.append(Property(
+        caption: "Size",
+        value: "\(dimensionText(node.frame.size.width)) × \(dimensionText(node.frame.size.height))"))
       if let digit = node.shortcutDigit {
         properties.append(Property(caption: "Shortcut", value: "⌘\(digit)"))
       }
       return properties
+    }
+
+    /// Integral dimensions print without a fraction ("320"); anything
+    /// else prints with one decimal ("320.5").
+    private static func dimensionText(_ value: Double) -> String {
+      value == value.rounded() ? "\(Int(value))" : String(format: "%.1f", value)
     }
 
     private static func trimmed(_ value: String?) -> String? {
@@ -198,7 +263,20 @@ extension AppFeature.State {
       selectedIDs.count == 1, let id = selectedIDs.first,
       let node = canvas.nodes[id: id]
     {
-      return .tile(.init(node: node))
+      // Attribution names are resolved here, with the same fallbacks
+      // the hub derivation uses; the payload only renders them.
+      let workspaceName: String?
+      let roomName: String?
+      if let workspaceID = node.workspaceID {
+        let domainName = canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.name
+        workspaceName = domainName?.isEmpty == false ? domainName : "Untitled Workspace"
+        roomName = nil
+      } else {
+        workspaceName = nil
+        let currentRoomName = outline.first(where: { $0.id == roomID })?.name
+        roomName = currentRoomName?.isEmpty == false ? currentRoomName : "Untitled Room"
+      }
+      return .tile(.init(node: node, workspaceName: workspaceName, roomName: roomName))
     }
     return canvas.selection.isEmpty && canvas.focusedNodeID == nil ? .empty : .unsupportedSelection
   }

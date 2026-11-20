@@ -907,7 +907,10 @@ struct InspectorTests {
     #expect(tile.primaryPath == nil)
     #expect(tile.gitRootPath == nil)
     expectNoDifference(tile.processNodeIDs, [])
-    expectNoDifference(tile.properties, [])
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
   }
 
   @Test func singleFilesTileYieldsTileSubject() {
@@ -920,7 +923,11 @@ struct InspectorTests {
     }
     expectNoDifference(tile.primaryPath, "/tmp/files")
     #expect(tile.gitRootPath == nil)
-    expectNoDifference(tile.properties, [.init(caption: "Selected path", value: "docs/Readme.md")])
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Selected path", value: "docs/Readme.md"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
   }
 
   @Test func singleGitTileYieldsTileSubject() {
@@ -933,7 +940,11 @@ struct InspectorTests {
     }
     expectNoDifference(tile.primaryPath, "/tmp/repo")
     expectNoDifference(tile.gitRootPath, "/tmp/repo")
-    expectNoDifference(tile.properties, [.init(caption: "Base branch", value: "main")])
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Base branch", value: "main"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
   }
 
   @Test func singleAgentTileYieldsTileSubject() {
@@ -948,7 +959,9 @@ struct InspectorTests {
     expectNoDifference(tile.primaryPath, "/tmp/agent")
     expectNoDifference(tile.gitRootPath, "/tmp/agent")
     expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
       .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
       .init(caption: "Shortcut", value: "⌘3"),
     ])
   }
@@ -996,7 +1009,7 @@ struct InspectorTests {
     expectNoDifference(tile.id, freeTileID)
   }
 
-  @Test func memberOfUnexpandedHubYieldsTileWithoutWorkspaceName() {
+  @Test func memberOfUnexpandedHubYieldsTileWithWorkspaceName() {
     var current = state()
     current.expandedWorkspaceID = nil
     current.canvas.selection = [tileID]
@@ -1010,7 +1023,10 @@ struct InspectorTests {
     expectNoDifference(tile.processNodeIDs, [tileID])
     #expect(tile.primaryPath == nil)
     #expect(tile.gitRootPath == nil)
-    expectNoDifference(tile.properties, [])
+    expectNoDifference(tile.properties, [
+      .init(caption: "Workspace", value: "Project"),
+      .init(caption: "Size", value: "300 × 200"),
+    ])
   }
 
   @Test func multiSelectYieldsUnsupported() {
@@ -1063,7 +1079,10 @@ struct InspectorTests {
       }
       #expect(tile.primaryPath == nil)
       #expect(tile.gitRootPath == nil)
-      expectNoDifference(tile.properties, [])
+      expectNoDifference(tile.properties, [
+        .init(caption: "Room", value: "Untitled Room"),
+        .init(caption: "Size", value: "200 × 100"),
+      ])
     }
   }
 
@@ -1074,20 +1093,28 @@ struct InspectorTests {
     let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
     let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
       frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content, shortcutDigit: 3)
-    inspector.apply(subject: .tile(.init(node: node)), statusText: "1 running", theme: .standard)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "1 running", theme: .standard)
     let name = try #require(label("name", in: inspector.view))
     expectNoDifference(name.stringValue, "Helper")
     let directory = try #require(label("directory", in: inspector.view))
     expectNoDifference(directory.stringValue, "/tmp/agent")
     let caption0 = try #require(label("tile-property-0-caption", in: inspector.view))
-    expectNoDifference(caption0.stringValue, "Tool")
+    expectNoDifference(caption0.stringValue, "Room")
     let value0 = try #require(label("tile-property-0", in: inspector.view))
-    expectNoDifference(value0.stringValue, "Claude")
+    expectNoDifference(value0.stringValue, "Untitled Room")
     let caption1 = try #require(label("tile-property-1-caption", in: inspector.view))
-    expectNoDifference(caption1.stringValue, "Shortcut")
+    expectNoDifference(caption1.stringValue, "Tool")
     let value1 = try #require(label("tile-property-1", in: inspector.view))
-    expectNoDifference(value1.stringValue, "⌘3")
-    #expect(label("tile-property-2", in: inspector.view)?.superview?.isHidden == true)
+    expectNoDifference(value1.stringValue, "Claude")
+    let caption2 = try #require(label("tile-property-2-caption", in: inspector.view))
+    expectNoDifference(caption2.stringValue, "Size")
+    let value2 = try #require(label("tile-property-2", in: inspector.view))
+    expectNoDifference(value2.stringValue, "200 × 100")
+    let caption3 = try #require(label("tile-property-3-caption", in: inspector.view))
+    expectNoDifference(caption3.stringValue, "Shortcut")
+    let value3 = try #require(label("tile-property-3", in: inspector.view))
+    expectNoDifference(value3.stringValue, "⌘3")
+    #expect(label("tile-property-4", in: inspector.view)?.superview?.isHidden == true)
     #expect(label("summary", in: inspector.view)?.isHidden == true)
     #expect(label("members", in: inspector.view)?.isHidden == true)
     let attention = try #require(label("attention", in: inspector.view))
@@ -1105,7 +1132,7 @@ struct InspectorTests {
     inspector.loadViewIfNeeded()
     let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
       frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
-    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
     #expect(label("directory", in: inspector.view)?.superview?.isHidden == true)
     #expect(label("attention", in: inspector.view)?.isHidden == true)
     let message = try #require(label("message", in: inspector.view))
@@ -1117,13 +1144,13 @@ struct InspectorTests {
 
   @Test func tileAttentionAggregatesSingleProcessAsCountedStatus() {
     let terminal = InspectorSubject.tile(.init(node: CanvasNode(id: freeTileID, kind: .terminal,
-      title: "Shell", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))))
+      title: "Shell", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100)), workspaceName: nil, roomName: "Untitled Room"))
     expectNoDifference(InspectorViewController.memberAttention(for: terminal) { _ in .waiting },
       [freeTileID: .waiting])
     expectNoDifference(InspectorViewController.attentionText(for: terminal) { _ in .waiting }, "1 waiting")
     expectNoDifference(terminal.processNodeIDs, [freeTileID])
     let note = InspectorSubject.tile(.init(node: CanvasNode(id: freeTileID, kind: .note,
-      title: "Note", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))))
+      title: "Note", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100)), workspaceName: nil, roomName: "Untitled Room"))
     var reads = 0
     let ignored = InspectorViewController.memberAttention(for: note) { _ in
       reads += 1
@@ -1147,7 +1174,7 @@ struct InspectorTests {
     let gitContent = GitTileConfiguration(rootPath: "/tmp/repo", baseRef: "main").contentValue
     let gitNode = CanvasNode(id: freeTileID, kind: .git, title: "Repo",
       frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: gitContent)
-    inspector.apply(subject: .tile(.init(node: gitNode)), statusText: "", theme: .standard)
+    inspector.apply(subject: .tile(.init(node: gitNode, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
     let git = try #require(label("git", in: inspector.view))
     expectNoDifference(git.stringValue, "Not loaded")
     #expect(inspector.gitTask == nil)
@@ -1158,10 +1185,486 @@ struct InspectorTests {
     expectNoDifference(git.stringValue, "main · 2 changed")
     let noteNode = CanvasNode(id: freeTileID, kind: .note, title: "Note",
       frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
-    inspector.apply(subject: .tile(.init(node: noteNode)), statusText: "", theme: .standard)
+    inspector.apply(subject: .tile(.init(node: noteNode, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
     expectNoDifference(git.stringValue, "")
     #expect(git.superview?.isHidden == true)
     #expect(!inspector.gitRefreshButton.isEnabled)
+  }
+
+  // MARK: - Tile profile row (Inspector v2, A)
+
+  @Test func agentTileWithProfileAndCustomTitleShowsProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      shortcutDigit: 3, profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    expectNoDifference(tile.title, "Atlas · Helper")
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Profile", value: "Atlas"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
+      .init(caption: "Shortcut", value: "⌘3"),
+    ])
+  }
+
+  @Test func agentTileWithProfileAndEmptyTitleShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    // profileTitle falls back to the kind name before applying the
+    // profile title, so an empty title still shows the profile name in
+    // the name slot ("Atlas · Agent") — the Profile row would duplicate it.
+    expectNoDifference(tile.title, "Atlas · Agent")
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func agentTileWithProfileNameAsTitleShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Atlas",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    expectNoDifference(tile.title, "Atlas")
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func agentTileWithoutProfileShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    #expect(tile.profileName == nil)
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func nonAgentTileShowsNoProfileRow() {
+    let content = FilesTileConfiguration(rootPath: "/tmp/files", selectedPath: "docs/Readme.md").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .files, title: "Files",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    #expect(tile.profileName == nil)
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Selected path", value: "docs/Readme.md"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func agentProfileInstructionsNeverEnterSubject() {
+    let marker = "Instructions that must never appear in the pane."
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas", instructions: marker))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    for field in [tile.title, tile.primaryPath, tile.gitRootPath].compactMap({ $0 })
+      + tile.properties.map(\.value) {
+      #expect(!field.contains(marker))
+    }
+  }
+
+  @Test func agentTilePoolOrderWithAttributionAndProfile() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      shortcutDigit: 3, profile: AgentProfile(name: "Atlas"))
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    let caption0 = try #require(label("tile-property-0-caption", in: inspector.view))
+    expectNoDifference(caption0.stringValue, "Room")
+    let value0 = try #require(label("tile-property-0", in: inspector.view))
+    expectNoDifference(value0.stringValue, "Untitled Room")
+    let caption1 = try #require(label("tile-property-1-caption", in: inspector.view))
+    expectNoDifference(caption1.stringValue, "Profile")
+    let value1 = try #require(label("tile-property-1", in: inspector.view))
+    expectNoDifference(value1.stringValue, "Atlas")
+    let caption2 = try #require(label("tile-property-2-caption", in: inspector.view))
+    expectNoDifference(caption2.stringValue, "Tool")
+    let caption3 = try #require(label("tile-property-3-caption", in: inspector.view))
+    expectNoDifference(caption3.stringValue, "Size")
+    let value3 = try #require(label("tile-property-3", in: inspector.view))
+    expectNoDifference(value3.stringValue, "200 × 100")
+    let caption4 = try #require(label("tile-property-4-caption", in: inspector.view))
+    expectNoDifference(caption4.stringValue, "Shortcut")
+    let value4 = try #require(label("tile-property-4", in: inspector.view))
+    expectNoDifference(value4.stringValue, "⌘3")
+    #expect(label("tile-property-5", in: inspector.view)?.superview?.isHidden == true)
+  }
+
+  // MARK: - Tile actions (Inspector v2, B)
+
+  @Test func tileActionRowRendersForTileSubjectsOnly() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+    #expect(!inspector.tileRenameButton.isHidden)
+    #expect(!inspector.tileClonePicker.isHidden)
+    #expect(inspector.fitButton.isHidden && inspector.foldButton.isHidden && inspector.editIdentityButton.isHidden)
+    for subject in [InspectorSubject.empty, .unsupportedSelection, state().inspectorSubject] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      #expect(inspector.tileFitButton.isHidden)
+      #expect(inspector.tileRenameButton.isHidden)
+      #expect(inspector.tileClonePicker.isHidden)
+    }
+  }
+
+  @Test func tileFitHidesWhileMaximizingAndReturnsWhenRestored() {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    let tile = InspectorSubject.tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room"))
+    inspector.isPresentingMaximize = true
+    inspector.apply(subject: tile, statusText: "", theme: .standard)
+    #expect(inspector.tileFitButton.isHidden)
+    #expect(!inspector.tileRenameButton.isHidden && !inspector.tileClonePicker.isHidden)
+    // Same subject, only the maximize flag changes: apply() must still
+    // re-render, or the Fit entry would stay stale.
+    inspector.isPresentingMaximize = false
+    inspector.apply(subject: tile, statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+  }
+
+  @Test func selfTitlingTileHidesRenameButShowsFitAndClone() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var renames: [CanvasNodeID] = []
+    inspector.onRenameTile = { renames.append($0) }
+    let node = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk")
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+    #expect(inspector.tileRenameButton.isHidden)
+    #expect(!inspector.tileClonePicker.isHidden)
+    let renameAction = try #require(inspector.tileRenameButton.action)
+    _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+    expectNoDifference(renames, [])
+  }
+
+  @Test func tileActionCallbacksFireWithTileIDAndEdge() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var fits: [CanvasNodeID] = []
+    var renames: [CanvasNodeID] = []
+    var cloneIDs: [CanvasNodeID] = []
+    var cloneEdges: [TileCloneEdge] = []
+    inspector.onFitTile = { fits.append($0) }
+    inspector.onRenameTile = { renames.append($0) }
+    inspector.onCloneTile = { id, edge in cloneIDs.append(id); cloneEdges.append(edge) }
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    expectNoDifference(inspector.tileClonePicker.itemTitles, ["Clone", "Clone right", "Clone below"])
+    let fitAction = try #require(inspector.tileFitButton.action)
+    _ = NSApp.sendAction(fitAction, to: inspector.tileFitButton.target, from: inspector.tileFitButton)
+    let renameAction = try #require(inspector.tileRenameButton.action)
+    _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+    let cloneItems = Array(inspector.tileClonePicker.itemArray.dropFirst())
+    for item in cloneItems {
+      _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    }
+    expectNoDifference(fits, [freeTileID])
+    expectNoDifference(renames, [freeTileID])
+    expectNoDifference(cloneIDs, [freeTileID, freeTileID])
+    expectNoDifference(cloneEdges, [.right, .bottom])
+    // The same invocations under a workspace subject, then an empty one,
+    // must fire nothing: handlers guard on the .tile subject.
+    for subject in [state().inspectorSubject, InspectorSubject.empty] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      _ = NSApp.sendAction(fitAction, to: inspector.tileFitButton.target, from: inspector.tileFitButton)
+      _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+      for item in cloneItems {
+        _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+      }
+    }
+    expectNoDifference(fits, [freeTileID])
+    expectNoDifference(renames, [freeTileID])
+    expectNoDifference(cloneIDs, [freeTileID, freeTileID])
+    expectNoDifference(cloneEdges, [.right, .bottom])
+  }
+
+  @Test func tileActionRootsRejectStaleAndNonTileSubjects() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    // state()'s subject is .workspace (expanded hub): tile actions must
+    // not fire for it.
+    root.fitInspectedTile(freeTileID)
+    root.renameInspectedTile(freeTileID)
+    root.cloneInspectedTile(freeTileID, edge: .right)
+    expectNoDifference(store.withState { $0 }, initial)
+    // Tile subject, wrong id: also rejected.
+    let tileNode = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    let tileInitial = tileState(node: tileNode, selection: [freeTileID], focused: freeTileID)
+    let tileStore = Store(initialState: tileInitial) { AppFeature() }
+    let tileRoot = MosaicRootViewController(store: tileStore)
+    tileRoot.fitInspectedTile(secondTileID)
+    tileRoot.renameInspectedTile(secondTileID)
+    tileRoot.cloneInspectedTile(secondTileID, edge: .bottom)
+    expectNoDifference(tileStore.withState { $0 }, tileInitial)
+    // Self-titling tile: rename rejected at the root too.
+    let stickyNode = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk")
+    let stickyInitial = tileState(node: stickyNode, selection: [freeTileID], focused: freeTileID)
+    let stickyStore = Store(initialState: stickyInitial) { AppFeature() }
+    let stickyRoot = MosaicRootViewController(store: stickyStore)
+    stickyRoot.renameInspectedTile(freeTileID)
+    expectNoDifference(stickyStore.withState { $0 }, stickyInitial)
+  }
+
+  // MARK: - Tile polish rows (Inspector v2 polish)
+  //
+  // Design §5 mapping: item 1 is covered by the updated
+  // memberOfUnexpandedHubYieldsTileWithWorkspaceName, item 9 by the
+  // updated singleFreeNoteTileYieldsTileSubject, and item 11 by the
+  // updated v1/v2 expectations throughout this file. The tests below
+  // cover items 2–8 and 10; items 12–13 are render/stack tests added
+  // with the pool reposition.
+
+  @Test func memberTileWithUnresolvableWorkspaceShowsUntitledWorkspace() {
+    let unknown = UUID(uuidString: "00000000-0000-4000-8000-000000000999")!
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.",
+      workspaceID: unknown)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.properties, [
+      .init(caption: "Workspace", value: "Untitled Workspace"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func freeTileShowsCurrentRoomName() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    var current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    current.outline = [RoomOutline(id: roomID, name: "Studio", workspaces: [])]
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Studio"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func tileSizeRowShowsIntegralDimensions() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 320, height: 240), content: "A body.")
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Size", value: "320 × 240"),
+    ])
+  }
+
+  @Test func tileSizeRowFormatsFractionalDimensionsWithOneDecimal() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 320.5, height: 240.7), content: "A body.")
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Size", value: "320.5 × 240.7"),
+    ])
+  }
+
+  @Test func stickyTileShowsColorRowAndDefaultsToYellow() {
+    let blue = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk",
+      stickyColor: .blue)
+    let blueCurrent = tileState(node: blue, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(blueTile) = blueCurrent.inspectorSubject else {
+      Issue.record("Expected .tile, got \(blueCurrent.inspectorSubject)"); return
+    }
+    expectNoDifference(blueTile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Color", value: "", swatch: StickyColor.blue.fill, swatchLabel: "Blue"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+    let plain = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk")
+    let plainCurrent = tileState(node: plain, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(plainTile) = plainCurrent.inspectorSubject else {
+      Issue.record("Expected .tile, got \(plainCurrent.inspectorSubject)"); return
+    }
+    expectNoDifference(plainTile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Color", value: "", swatch: StickyColor.standard.fill, swatchLabel: "Yellow"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func stickyTileColorRendersAsSwatchNotText() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk",
+      stickyColor: .blue)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    // Pool order for a free sticky tile: Room (0), Color (1), Size (2).
+    #expect(label("tile-property-1-caption", in: inspector.view)?.stringValue == "Color")
+    let value = try #require(label("tile-property-1", in: inspector.view))
+    #expect(value.isHidden)
+    #expect(value.stringValue.isEmpty)
+    let swatch = try #require(findView(identifier: "mosaic-inspector-tile-property-1-swatch", in: inspector.view))
+    #expect(!swatch.isHidden)
+    #expect(swatch.accessibilityLabel() == "Blue")
+    // The view fills from MosaicPalette.color(fill), which is the fill's
+    // components as sRGB; rebuild the same color here so this test does
+    // not need a MosaicComponents import this target lacks.
+    let fill = StickyColor.blue.fill
+    let expected = NSColor(srgbRed: CGFloat(fill.red), green: CGFloat(fill.green), blue: CGFloat(fill.blue), alpha: CGFloat(fill.alpha)).cgColor
+    #expect(swatch.layer?.backgroundColor == expected)
+  }
+
+  @Test func nonStickyTileShowsNoColorRow() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    #expect(!tile.properties.contains(where: { $0.caption == "Color" }))
+    expectNoDifference(tile.properties, [
+      .init(caption: "Room", value: "Untitled Room"),
+      .init(caption: "Size", value: "200 × 100"),
+    ])
+  }
+
+  @Test func agentMemberTilePoolOrderIsAttributionProfileKindSizeShortcut() {
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      workspaceID: workspaceID, shortcutDigit: 3, profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.properties, [
+      .init(caption: "Workspace", value: "Project"),
+      .init(caption: "Profile", value: "Atlas"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Size", value: "200 × 100"),
+      .init(caption: "Shortcut", value: "⌘3"),
+    ])
+  }
+
+  @Test func movingTileWithoutResizingKeepsSubject() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    var current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(before) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    current.canvas.nodes[0].frame = CanvasRect(x: 500, y: 400, width: 200, height: 100)
+    guard case let .tile(after) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(after, before)
+  }
+
+  // Design §5 items 12–13: pool reposition stack order, asserted here
+  // via arrangedSubviews (not left to Mac check 5 alone).
+
+  @Test func tilePoolRowsSitImmediatelyBelowNameLabel() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content, shortcutDigit: 3)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "1 running", theme: .standard)
+    let name = try #require(label("name", in: inspector.view))
+    let details = try #require(name.superview as? NSStackView)
+    let arranged = details.arrangedSubviews
+    let nameIndex = try #require(arranged.firstIndex(where: { $0 === name }))
+    // All six pool rows, visible or hidden, sit directly below the name.
+    for poolIndex in 0..<6 {
+      let row = try #require(label("tile-property-\(poolIndex)", in: inspector.view)?.superview)
+      expectNoDifference(arranged.firstIndex(where: { $0 === row }), nameIndex + 1 + poolIndex)
+    }
+    // Directory (and with it Git / Activity) comes after the whole pool.
+    // The +8, not +7, is the summary label: it sits between the pool and
+    // Directory in the stack and still occupies a slot even when hidden
+    // for tile subjects.
+    let directory = try #require(label("directory", in: inspector.view))
+    let directoryRow = try #require(directory.superview)
+    expectNoDifference(arranged.firstIndex(where: { $0 === directoryRow }), nameIndex + 8)
+  }
+
+  @Test func nonTileSubjectsHidePoolRows() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      for poolIndex in 0..<6 {
+        #expect(label("tile-property-\(poolIndex)", in: inspector.view)?.superview?.isHidden == true)
+      }
+    }
+    inspector.apply(subject: .workspace(.init(
+      value: CanvasWorkspace(id: workspaceID, name: "Project"),
+      memberCount: 0, processMemberIDs: [])), statusText: "", theme: .standard)
+    for poolIndex in 0..<6 {
+      #expect(label("tile-property-\(poolIndex)", in: inspector.view)?.superview?.isHidden == true)
+    }
   }
 
   private func state() -> AppFeature.State {
@@ -1584,6 +2087,13 @@ struct InspectorTests {
       return field
     }
     return view.subviews.lazy.compactMap { label(name, in: $0) }.first
+  }
+
+  private func findView(identifier: String, in view: NSView) -> NSView? {
+    if view.accessibilityIdentifier() == identifier {
+      return view
+    }
+    return view.subviews.lazy.compactMap { findView(identifier: identifier, in: $0) }.first
   }
 
   private func dump(_ view: NSView, name: String, appearance: NSAppearance.Name) throws {

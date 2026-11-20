@@ -39,6 +39,20 @@ final class InspectorViewController: NSViewController {
   var onMemberMove: ((UUID, CanvasNodeID, UUID) -> Void)?
   var onMemberHide: ((UUID, CanvasNodeID) -> Void)?
   var onAddTile: ((UUID, WorkspaceMemberCreation.Choice) -> Void)?
+  /// Tile actions. The pane never mutates state directly: each fires its
+  /// callback into the root controller, which sends the same store action
+  /// the tile settings menu already uses. Every handler guards on a
+  /// .tile subject, mirroring the .workspace guards on hub callbacks.
+  var onFitTile: ((CanvasNodeID) -> Void)?
+  var onRenameTile: ((CanvasNodeID) -> Void)?
+  var onCloneTile: ((CanvasNodeID, TileCloneEdge) -> Void)?
+  /// Set by the root controller in refreshInspector from canvas state.
+  /// Fit tile hides while a maximize presentation is up, exactly as the
+  /// settings menu hides it. It participates in apply()'s change
+  /// detection (see appliedIsPresentingMaximize) so a maximize change
+  /// with an unchanged subject still re-renders the action row.
+  var isPresentingMaximize = false
+  private var appliedIsPresentingMaximize = false
   let addTilePicker = NSPopUpButton(frame: .zero, pullsDown: true)
   private var addMenuWorkspaceID: UUID?
   private struct AddTileTarget {
@@ -49,6 +63,13 @@ final class InspectorViewController: NSViewController {
   private(set) var fitButton = NSButton(title: "Fit", target: nil, action: nil)
   private(set) var editIdentityButton = NSButton(title: "Edit…", target: nil, action: nil)
   private(set) var foldButton = NSButton(title: "Fold", target: nil, action: nil)
+  /// Tile action row entries. They share the hub buttons' actions stack
+  /// and button styles but are never the hub buttons: the hub buttons'
+  /// labels and guards are workspace-shaped. Hidden outside the .tile
+  /// branch, like the hub buttons are hidden for tiles.
+  private(set) var tileFitButton = NSButton(title: "Fit tile", target: nil, action: nil)
+  private(set) var tileRenameButton = NSButton(title: "Rename…", target: nil, action: nil)
+  let tileClonePicker = NSPopUpButton(frame: .zero, pullsDown: true)
   private var statusText = ""
   private var memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]
   private var theme: MosaicTheme = .standard
@@ -69,8 +90,9 @@ final class InspectorViewController: NSViewController {
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
   private var pickerRows: [(caption: NSTextField, row: NSStackView)] = []
   /// Read-only kind-specific rows for tile subjects, built in loadView.
-  /// Never more than 4; v1 uses at most 2 (one kind row + Shortcut).
-  private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
+  /// Never more than 6; an agent member tile with a shortcut uses 5
+  /// (attribution + Profile + kind + Size + Shortcut).
+  private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView, swatch: NSView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
     self.gitMetadata = gitMetadata
@@ -165,7 +187,12 @@ final class InspectorViewController: NSViewController {
         if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
     }
-    for index in 0..<4 {
+    // Pool rows sit immediately below the name label, before Directory /
+    // Git / Activity, so a thin tile pane reads as designed rather than
+    // as a tall empty scroll area. Hub / empty / unsupported subjects
+    // hide the whole pool, so their layout is unchanged.
+    let nameIndex = details.arrangedSubviews.firstIndex(where: { $0 === nameLabel }) ?? 0
+    for index in 0..<6 {
       let caption = NSTextField(labelWithString: "")
       caption.alignment = .natural
       caption.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)-caption")
@@ -175,17 +202,30 @@ final class InspectorViewController: NSViewController {
       value.alignment = .natural
       value.isSelectable = true
       value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      let row = NSStackView(views: [caption, value])
+      // Read-only color chip, shown only by swatch rows (sticky Color).
+      // Size and corner reuse the app's swatch language
+      // (AccentSwatchButton); it is a plain view, not a button, because
+      // the Inspector row is display-only.
+      let swatch = NSView()
+      swatch.wantsLayer = true
+      swatch.translatesAutoresizingMaskIntoConstraints = false
+      swatch.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)-swatch")
+      swatch.layer?.cornerRadius = 7
+      swatch.layer?.borderWidth = 1
+      swatch.isHidden = true
+      let row = NSStackView(views: [caption, value, swatch])
       row.orientation = .vertical
       row.alignment = .leading
       row.spacing = theme.spacingXS
-      details.addArrangedSubview(row)
+      details.insertArrangedSubview(row, at: nameIndex + 1 + index)
       NSLayoutConstraint.activate([
         caption.widthAnchor.constraint(equalTo: row.widthAnchor),
         value.widthAnchor.constraint(equalTo: row.widthAnchor),
         row.widthAnchor.constraint(equalTo: details.widthAnchor),
+        swatch.widthAnchor.constraint(equalToConstant: AccentSwatchButton.side),
+        swatch.heightAnchor.constraint(equalToConstant: AccentSwatchButton.side),
       ])
-      tilePropertyRows.append((value, caption, row))
+      tilePropertyRows.append((value, caption, row, swatch))
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
     directoryLabel.lineBreakMode = .byCharWrapping
@@ -250,6 +290,32 @@ final class InspectorViewController: NSViewController {
     editIdentityButton.setAccessibilityIdentifier("mosaic-inspector-edit-identity")
     editIdentityButton.setAccessibilityLabel("Edit Name and Summary")
     editIdentityButton.toolTip = "Edit workspace name and summary."
+    tileFitButton.bezelStyle = .rounded
+    tileFitButton.controlSize = .regular
+    tileFitButton.target = self
+    tileFitButton.action = #selector(fitTile(_:))
+    tileFitButton.setAccessibilityIdentifier("mosaic-inspector-fit-tile")
+    tileFitButton.setAccessibilityLabel("Fit Tile")
+    tileFitButton.toolTip = "Show this tile on the canvas without changing its layout."
+    tileRenameButton.bezelStyle = .rounded
+    tileRenameButton.controlSize = .regular
+    tileRenameButton.target = self
+    tileRenameButton.action = #selector(renameTile(_:))
+    tileRenameButton.setAccessibilityIdentifier("mosaic-inspector-rename-tile")
+    tileRenameButton.setAccessibilityLabel("Rename Tile")
+    tileRenameButton.toolTip = "Rename this tile."
+    let cloneMenu = NSMenu()
+    cloneMenu.addItem(withTitle: "Clone", action: nil, keyEquivalent: "")
+    let cloneRight = NSMenuItem(title: "Clone right", action: #selector(cloneTileRight(_:)), keyEquivalent: "")
+    cloneRight.target = self
+    cloneMenu.addItem(cloneRight)
+    let cloneBelow = NSMenuItem(title: "Clone below", action: #selector(cloneTileBelow(_:)), keyEquivalent: "")
+    cloneBelow.target = self
+    cloneMenu.addItem(cloneBelow)
+    tileClonePicker.menu = cloneMenu
+    tileClonePicker.setAccessibilityIdentifier("mosaic-inspector-clone-tile")
+    tileClonePicker.setAccessibilityLabel("Clone Tile")
+    tileClonePicker.toolTip = "Clone this tile."
     actionSeparator.boxType = .separator
     actionSeparator.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(actionSeparator)
@@ -261,6 +327,9 @@ final class InspectorViewController: NSViewController {
     actions.addArrangedSubview(fitButton)
     actions.addArrangedSubview(foldButton)
     actions.addArrangedSubview(editIdentityButton)
+    actions.addArrangedSubview(tileFitButton)
+    actions.addArrangedSubview(tileRenameButton)
+    actions.addArrangedSubview(tileClonePicker)
     view.addSubview(actions)
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: theme.spacingM),
@@ -286,11 +355,13 @@ final class InspectorViewController: NSViewController {
   func apply(subject: InspectorSubject, statusText: String, theme: MosaicTheme,
     memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]) {
     guard self.subject != subject || self.statusText != statusText || self.theme != theme
-      || self.memberStatuses != memberStatuses else { return }
+      || self.memberStatuses != memberStatuses
+      || self.appliedIsPresentingMaximize != isPresentingMaximize else { return }
     self.subject = subject
     self.statusText = statusText
     self.theme = theme
     self.memberStatuses = memberStatuses
+    self.appliedIsPresentingMaximize = isPresentingMaximize
     if isViewLoaded { render() }
   }
 
@@ -316,6 +387,30 @@ final class InspectorViewController: NSViewController {
   @objc private func fitWorkspace(_ sender: Any?) {
     guard case let .workspace(workspace) = subject else { return }
     onFitWorkspace?(workspace.value.id)
+  }
+
+  @objc private func fitTile(_ sender: Any?) {
+    guard case let .tile(tile) = subject else { return }
+    onFitTile?(tile.id)
+  }
+
+  @objc private func renameTile(_ sender: Any?) {
+    // Mirror the settings menu: a self-titling tile names itself from
+    // its first line, so a rename would be overwritten by the next
+    // keystroke. The button is hidden for those kinds; the handler
+    // guards too, so a stale invocation cannot rename one.
+    guard case let .tile(tile) = subject, !tile.kind.isSelfTitling else { return }
+    onRenameTile?(tile.id)
+  }
+
+  @objc private func cloneTileRight(_ item: NSMenuItem) {
+    guard case let .tile(tile) = subject else { return }
+    onCloneTile?(tile.id, .right)
+  }
+
+  @objc private func cloneTileBelow(_ item: NSMenuItem) {
+    guard case let .tile(tile) = subject else { return }
+    onCloneTile?(tile.id, .bottom)
   }
 
   @objc private func moveWorkspaceToOpenSpace(_ item: NSMenuItem) {
@@ -575,12 +670,26 @@ final class InspectorViewController: NSViewController {
   private func applyTileProperties(_ properties: [InspectorSubject.Tile.Property]) {
     for (index, row) in tilePropertyRows.enumerated() {
       if index < properties.count {
-        row.caption.stringValue = properties[index].caption
-        row.value.stringValue = properties[index].value
+        let property = properties[index]
+        row.caption.stringValue = property.caption
+        row.value.stringValue = property.value
+        if let fill = property.swatch {
+          // Visual row: the color is the chip, not text. The title
+          // survives only as the chip's VoiceOver label.
+          row.value.isHidden = true
+          row.swatch.isHidden = false
+          row.swatch.layer?.backgroundColor = MosaicPalette.color(fill).cgColor
+          row.swatch.layer?.borderColor = NSColor.black.withAlphaComponent(0.2).cgColor
+          row.swatch.setAccessibilityLabel(property.swatchLabel)
+        } else {
+          row.value.isHidden = false
+          row.swatch.isHidden = true
+        }
         row.row.isHidden = false
       } else {
         row.caption.stringValue = ""
         row.value.stringValue = ""
+        row.swatch.isHidden = true
         row.row.isHidden = true
       }
     }
@@ -612,6 +721,7 @@ final class InspectorViewController: NSViewController {
       property.caption.textColor = theme.colors.grayText
       property.value.font = theme.fontRegular
       property.value.textColor = theme.colors.text
+      property.swatch.isHidden = true
       property.row.isHidden = true
     }
     var message = "", name = "", summary = "", directory = "", members = "", attention = ""
@@ -625,6 +735,9 @@ final class InspectorViewController: NSViewController {
     foldButton.isEnabled = false
     editIdentityButton.isHidden = true
     editIdentityButton.isEnabled = false
+    tileFitButton.isHidden = true
+    tileRenameButton.isHidden = true
+    tileClonePicker.isHidden = true
     var listedMembers: [InspectorSubject.Member] = []
     switch subject {
     case .empty:
@@ -662,6 +775,11 @@ final class InspectorViewController: NSViewController {
       directoryLabel.toolTip = tile.primaryPath
       attention = statusText
       applyTileProperties(tile.properties)
+      actions.isHidden = false
+      actionSeparator.isHidden = false
+      tileFitButton.isHidden = isPresentingMaximize
+      tileRenameButton.isHidden = tile.kind.isSelfTitling
+      tileClonePicker.isHidden = false
     }
     for (label, text) in [
       (messageLabel, message), (nameLabel, name), (summaryLabel, summary),
