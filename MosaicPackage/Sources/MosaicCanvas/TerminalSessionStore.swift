@@ -241,7 +241,7 @@ public final class TerminalSessionStore {
     view.startProcess(
       executable: configuration.executable,
       args: configuration.arguments,
-      environment: nil,
+      environment: Self.environment(for: id),
       execName: nil,
       currentDirectory: directory
     )
@@ -718,6 +718,37 @@ public final class TerminalSessionStore {
     }
   }
 
+  /// Set in every tile shell, so a process the shell starts can be traced back
+  /// to its tile after it has left the process tree — a review run in the
+  /// background by an agent's tool shell is reparented to launchd the moment
+  /// that shell exits.
+  public static let tileIDEnvironmentKey = "MOSAIC_TILE_ID"
+
+  /// SwiftTerm's default environment (what `nil` gives) plus the tile id.
+  static func environment(for id: CanvasNodeID) -> [String] {
+    Terminal.getEnvironmentVariables(termName: "xterm-256color")
+      + ["\(tileIDEnvironmentKey)=\(id.rawValue.uuidString)"]
+  }
+
+  /// `plannotator` processes outside every tile's tree, grouped by the tile
+  /// named in their environment. Only live tiles count; an id that does not
+  /// parse, or names no session, is ignored.
+  static func detachedReviewPids(
+    names: [pid_t: String],
+    excluding inTrees: Set<pid_t>,
+    tiles: Set<CanvasNodeID>,
+    tileID: (pid_t) -> String?
+  ) -> [CanvasNodeID: Set<pid_t>] {
+    var found: [CanvasNodeID: Set<pid_t>] = [:]
+    for (pid, name) in names where name == "plannotator" && !inTrees.contains(pid) {
+      guard let raw = tileID(pid), let uuid = UUID(uuidString: raw) else { continue }
+      let id = CanvasNodeID(rawValue: uuid)
+      guard tiles.contains(id) else { continue }
+      found[id, default: []].insert(pid)
+    }
+    return found
+  }
+
   private func probeForeground() {
     let discoverHosts = onHostedAgent != nil && !sessions.isEmpty
     // One process-table read per tick, shared by host discovery and the
@@ -726,6 +757,7 @@ public final class TerminalSessionStore {
     let locator = discoverHosts ? AgentSessionLocator() : nil
     var bound = discoverHosts ? boundAgentSessionIDs() : []
     var trees: [CanvasNodeID: [AgentHostDiscovery.ProcessSnapshot]] = [:]
+    var inTrees: Set<pid_t> = []
     for (id, view) in sessions {
       guard view.process.running else { continue }
       considerForeground(
@@ -741,6 +773,7 @@ public final class TerminalSessionStore {
         foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd))
       let snapshots = table.snapshots(in: pids)
       trees[id] = snapshots
+      inTrees.formUnion(pids)
       if let locator {
         discoverPrimeSession(for: id, view: view, table: table)
         guard
@@ -759,6 +792,14 @@ public final class TerminalSessionStore {
           }
           onHostedAgent?(id, hosted)
         }
+      }
+    }
+    if let table {
+      let detached = Self.detachedReviewPids(
+        names: table.name, excluding: inTrees, tiles: Set(trees.keys)
+      ) { ProcessTable.environmentValue(Self.tileIDEnvironmentKey, of: $0) }
+      for (id, pids) in detached {
+        trees[id, default: []].append(contentsOf: table.snapshots(in: pids))
       }
     }
     attention.applyDecay()

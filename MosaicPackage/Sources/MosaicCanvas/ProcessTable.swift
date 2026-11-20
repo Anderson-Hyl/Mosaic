@@ -6,6 +6,8 @@ enum ProcessTable {
   struct Image {
     var ppid: [pid_t: pid_t] = [:]
     var pgid: [pid_t: pid_t] = [:]
+    /// `p_comm`: the executable name, cut to 16 bytes by the kernel.
+    var name: [pid_t: String] = [:]
   }
 
   static func load() -> Image {
@@ -27,6 +29,9 @@ enum ProcessTable {
       guard pid > 0 else { continue }
       image.ppid[pid] = info.kp_eproc.e_ppid
       image.pgid[pid] = info.kp_eproc.e_pgid
+      image.name[pid] = withUnsafeBytes(of: info.kp_proc.p_comm) { raw in
+        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+      }
     }
     return image
   }
@@ -81,15 +86,51 @@ enum ProcessTable {
     var buffer = [CChar](repeating: 0, count: length)
     var filled = length
     guard sysctl(&mib, 3, &buffer, &filled, nil, 0) == 0 else { return [] }
-    return parseArguments(buffer, size: filled)
+    return parseArguments(buffer, size: filled).arguments
   }
 
-  private static func parseArguments(_ buffer: [CChar], size: Int) -> [String] {
-    guard size >= 4 else { return [] }
+  /// One variable of the process's environment, as it was at exec. Readable
+  /// for the user's own processes only — which is all a tile starts.
+  static func environmentValue(_ key: String, of pid: pid_t) -> String? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var length = 0
+    guard sysctl(&mib, 3, nil, &length, nil, 0) == 0, length > 4 else { return nil }
+    var buffer = [CChar](repeating: 0, count: length)
+    var filled = length
+    guard sysctl(&mib, 3, &buffer, &filled, nil, 0) == 0 else { return nil }
+    let prefix = key + "="
+    return parseArguments(buffer, size: filled).environment
+      .first { $0.hasPrefix(prefix) }
+      .map { String($0.dropFirst(prefix.count)) }
+  }
+
+  /// `KERN_PROCARGS2` is argc, the exec path, padding, argv, then the
+  /// environment, each NUL-terminated, the environment ending at an empty one.
+  static func parseArguments(_ buffer: [CChar], size: Int) -> (arguments: [String], environment: [String]) {
+    let arguments = parseArgumentList(buffer, size: size)
+    return (arguments.list, parseEnvironment(buffer, from: arguments.end, size: size))
+  }
+
+  private static func parseEnvironment(_ buffer: [CChar], from start: Int, size: Int) -> [String] {
+    var environment: [String] = []
+    var index = start
+    while index < size {
+      let begin = index
+      while index < size, buffer[index] != 0 { index += 1 }
+      guard index > begin else { break }
+      let bytes = buffer[begin..<index].map { UInt8(bitPattern: $0) }
+      if let entry = String(bytes: bytes, encoding: .utf8) { environment.append(entry) }
+      index += 1
+    }
+    return environment
+  }
+
+  private static func parseArgumentList(_ buffer: [CChar], size: Int) -> (list: [String], end: Int) {
+    guard size >= 4 else { return ([], size) }
     let argc = buffer.withUnsafeBytes { pointer -> Int32 in
       pointer.load(as: Int32.self)
     }
-    guard argc > 0, argc < 256 else { return [] }
+    guard argc > 0, argc < 256 else { return ([], size) }
     var index = 4
     while index < size, buffer[index] != 0 { index += 1 }
     index += 1
@@ -108,7 +149,7 @@ enum ProcessTable {
       }
       index += 1
     }
-    return arguments
+    return (arguments, index)
   }
 }
 
