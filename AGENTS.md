@@ -127,6 +127,27 @@ capture ships in the app, true window reparenting is not available on public
 APIs, and click-through is deliberately left in the demo. The investigation
 document explains why each of those is the way it is.
 
+## Builds and disk space
+
+Do not invent a new `-derivedDataPath` per task. Every one of those kept a
+full DerivedData plus a 1 GB copy of the SwiftPM checkouts, and `.build`
+grew past 50 GB.
+
+- App builds and xcodebuild tests for verification:
+  `Scripts/agent-build build` or `Scripts/agent-build test -- <xcodebuild args>`.
+  The build folder is deleted when the run ends; a failure keeps its log
+  under `.build/AgentBuilds/logs/`.
+- A build the user will launch: `Scripts/agent-build build --slot app`. The
+  slot is reused (incremental) and kept; one run per slot at a time.
+- Package tests: `Scripts/agent-build swift-test -- <swift test args>`. It
+  reuses `MosaicPackage/.build`. Never pass `--scratch-path` / `--build-path`:
+  each is a new multi-GB copy, and the script refuses them.
+- `Scripts/release` archives published files to `.release-archive/` and keeps
+  the newest 3 snapshots under `.build/Releases/` after a successful run.
+- `Scripts/build-cleanup report` / `prune` show what is there and what would
+  go; only `prune --apply` deletes. Never `rm -rf` inside `.build` by hand,
+  and never delete `.release-archive/`.
+
 ## Current technical direction
 
 - UI shell: AppKit with SwiftUI where it provides clear leverage.

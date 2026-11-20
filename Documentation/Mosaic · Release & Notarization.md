@@ -82,7 +82,16 @@ Scripts/release --publish --notes /absolute/path/release-notes.md
 
 Default releases run in a fresh detached checkout under `.build/Releases/`. Its
 `.build/Distribution/` contains `Mosaic.app`, `Mosaic-<version>-<build>.dmg`, and
-`release.json`. See `Mosaic · Release Pipeline & Xcode Cloud.md` for the full
+`release.json`. After a successful run `Scripts/release` calls `Scripts/build-cleanup`:
+published files of every snapshot (DMG, `release.json`, notes, appcast,
+packaging and stage logs, dSYMs) are copied to `.release-archive/Mosaic-<version>-<build>-<sha>/`,
+the run's build caches (`DerivedDataRelease*`, `SparkleTools`, `Archives`,
+result bundles) are dropped, and only the newest 3 snapshots stay
+(`--keep-snapshots N`, or `--keep-all-snapshots` to skip). Older snapshots go
+through `git worktree remove` without `--force`. A failed run keeps its caches
+for a retry until a newer snapshot is published; then its caches are dropped
+like a finished one, and it ages out once 3 newer runs exist. The
+archive is never pruned. See `Mosaic · Release Pipeline & Xcode Cloud.md` for the full
 test gate, Cloud archive handoff, website publication, and local validation mode.
 
 Version comes from `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in

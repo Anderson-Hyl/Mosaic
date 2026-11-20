@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Keep `.build` from growing without bound.
+
+Release snapshots (`.build/Releases/<stamp>-<sha>-<id>/source`, one git worktree
+per `Scripts/release` run) and agent verification builds are the two sources of
+growth. This module owns the rules for both, and is the only code that deletes
+anything under `.build`:
+
+- After a successful release, its published files are copied to the release
+  archive (`.release-archive/`, outside `.build`), its build caches are
+  dropped, and only the newest `--keep` snapshots survive. Older snapshots are
+  removed with `git worktree remove` (never `--force`), so a snapshot with
+  local changes is reported and left alone.
+- Agent builds (`Scripts/agent-build`) delete their own DerivedData when they
+  finish. Failure logs and result bundles are kept, newest `--keep-logs` only.
+- Directories older verification runs left at the top of `.build`
+  (`*Validation`, `DerivedData<Name>`) are only listed, or deleted with
+  `prune --legacy --apply`.
+
+Every deletion goes through `safe_remove`: the path must be strictly inside
+`.build`, must not be a symlink, must not be the release archive, and no
+running process may have its executable inside it. Nothing here touches
+source files, `.git`, configuration, or the release archive.
+
+`Scripts/build-cleanup report` and `prune` (dry-run) only print.
+"""
+
+import argparse
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DEFAULT_KEEP_SNAPSHOTS = 3
+DEFAULT_KEEP_LOGS = 20
+SNAPSHOT_NAME = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}-[0-9a-f]{6}$")
+# Build caches inside a release snapshot. Not needed once the run succeeded:
+# publication and a later `Scripts/publish-release` use Distribution only.
+SNAPSHOT_CACHES = ["DerivedDataRelease", "DerivedDataReleaseTests", "SparkleTools", "Archives"]
+# Fixed build locations that are reused, never pruned as legacy.
+FIXED_TOP_LEVEL = {"DerivedData", "Releases", "AgentBuilds", "SourcePackages", "Generated",
+                   "ReleaseLogs", "ReleaseTests", "Distribution", "Archives"}
+
+
+class CleanupRefused(RuntimeError):
+    pass
+
+
+def build_dir(root):
+    return Path(root).resolve() / ".build"
+
+
+def package_build_dir(root):
+    """SwiftPM's own build folder for `swift test` in MosaicPackage."""
+    return Path(root).resolve() / "MosaicPackage/.build"
+
+
+def archive_dir(root):
+    return Path(root).resolve() / ".release-archive"
+
+
+def running_executables():
+    """Executable paths of every running process (best effort)."""
+    try:
+        output = subprocess.check_output(["ps", "-axww", "-o", "comm="], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [line.strip() for line in output.splitlines() if line.strip().startswith("/")]
+
+
+def in_use(path, executables=None):
+    prefix = str(Path(path).resolve()) + "/"
+    return any(executable.startswith(prefix) for executable in (executables if executables is not None else running_executables()))
+
+
+def safe_remove(path, root, executables=None, apply=True):
+    """Delete a directory inside `<root>/.build` or `<root>/MosaicPackage/.build`,
+    or raise CleanupRefused."""
+    path = Path(path)
+    if path.is_symlink():
+        raise CleanupRefused(f"refusing to follow a symlink: {path}")
+    resolved = path.resolve()
+    if not any(build in resolved.parents for build in (build_dir(root), package_build_dir(root))):
+        raise CleanupRefused(f"refusing to delete outside .build: {resolved}")
+    archive = archive_dir(root)
+    if resolved == archive or archive in resolved.parents:
+        raise CleanupRefused(f"refusing to delete the release archive: {resolved}")
+    if (resolved / ".git").is_dir():
+        raise CleanupRefused(f"refusing to delete a git repository: {resolved}")
+    if in_use(resolved, executables):
+        raise CleanupRefused(f"a running process uses {resolved}")
+    if apply and resolved.exists():
+        shutil.rmtree(resolved)
+
+
+def size_of(path):
+    total = 0
+    for item in Path(path).rglob("*"):
+        try:
+            if item.is_file() and not item.is_symlink():
+                total += item.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def human(size):
+    for unit in ["B", "KB", "MB", "GB"]:
+        if size < 1024 or unit == "GB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{size} B"
+        size /= 1024
+
+
+def git(root, *args, check=True):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=check)
+
+
+def registered_worktrees(root):
+    output = git(root, "worktree", "list", "--porcelain").stdout
+    worktrees, current = {}, {}
+    for line in output.splitlines() + [""]:
+        if not line:
+            if "worktree" in current:
+                worktrees[str(Path(current["worktree"]).resolve())] = current
+            current = {}
+            continue
+        key, _, value = line.partition(" ")
+        current[key] = value or True
+    return worktrees
+
+
+# --- release snapshots -------------------------------------------------------
+
+@dataclass
+class Snapshot:
+    directory: Path
+
+    @property
+    def source(self):
+        return self.directory / "source"
+
+    @property
+    def distribution(self):
+        return self.source / ".build/Distribution"
+
+    @property
+    def manifest(self):
+        path = self.distribution / "release.json"
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    @property
+    def published(self):
+        return self.manifest is not None and any(self.distribution.glob("publication-*"))
+
+
+def snapshots(root):
+    releases = build_dir(root) / "Releases"
+    if not releases.is_dir():
+        return []
+    found = [Snapshot(item) for item in releases.iterdir()
+             if item.is_dir() and not item.is_symlink() and SNAPSHOT_NAME.match(item.name)]
+    return sorted(found, key=lambda snapshot: snapshot.directory.name)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def archive_release(root, snapshot, apply=True):
+    """Copy a published snapshot's release files to the archive. Idempotent.
+    Returns the archive folder, or None when the snapshot has nothing to keep."""
+    manifest = snapshot.manifest
+    if manifest is None:
+        return None
+    dmg = snapshot.distribution / manifest["file"]
+    if not dmg.is_file() or digest(dmg) != manifest["sha256"]:
+        raise CleanupRefused(f"{snapshot.directory.name}: DMG missing or changed; not archived")
+    target = archive_dir(root) / f"Mosaic-{manifest['version']}-{manifest['build']}-{manifest['sourceCommit'][:12]}"
+    if not apply:
+        return target
+    target.mkdir(parents=True, exist_ok=True)
+    copies = [(dmg, target / dmg.name), (snapshot.distribution / "release.json", target / "release.json")]
+    for name in ["DistributionSummary.plist", "Packaging.log"]:
+        copies.append((snapshot.distribution / name, target / name))
+    for publication in snapshot.distribution.glob("publication-*"):
+        copies.append((publication / "release-notes.md", target / "release-notes.md"))
+        copies.append((publication / "appcast", target / "appcast"))
+    copies.append((snapshot.source / ".build/ReleaseLogs", target / "ReleaseLogs"))
+    copies.append((snapshot.source / ".build/Archives/Mosaic.xcarchive/dSYMs", target / "dSYMs"))
+    for origin, destination in copies:
+        if destination.exists() or not origin.exists():
+            continue
+        if origin.is_dir():
+            shutil.copytree(origin, destination, symlinks=True)
+        else:
+            shutil.copy2(origin, destination)
+    if digest(target / dmg.name) != manifest["sha256"]:
+        raise CleanupRefused(f"archived DMG does not match {snapshot.directory.name}")
+    return target
+
+
+@dataclass
+class Plan:
+    actions: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)
+
+    def add(self, text):
+        self.actions.append(text)
+
+    def skip(self, text):
+        self.skipped.append(text)
+
+    def print(self, apply):
+        verb = "" if apply else "would "
+        for action in self.actions:
+            print(f"  {verb}{action}")
+        for skipped in self.skipped:
+            print(f"  skipped: {skipped}")
+        if not self.actions and not self.skipped:
+            print("  nothing to do")
+
+
+def remove_snapshot(root, snapshot, plan, executables, apply):
+    source = str(snapshot.source.resolve())
+    worktree = registered_worktrees(root).get(source)
+    try:
+        # Validate the whole folder before git deletes anything.
+        safe_remove(snapshot.directory, root, executables, apply=False)
+    except CleanupRefused as error:
+        return plan.skip(str(error))
+    if worktree is not None and worktree.get("detached") is not True:
+        return plan.skip(f"{snapshot.directory.name}: worktree is on a branch, not a release snapshot")
+    if worktree is not None and git(root, "-C", source, "status", "--porcelain").stdout.strip():
+        return plan.skip(f"{snapshot.directory.name}: worktree has local changes")
+    plan.add(f"remove snapshot {snapshot.directory.name}")
+    if not apply:
+        return
+    if worktree is not None:
+        result = git(root, "worktree", "remove", source, check=False)
+        if result.returncode != 0:
+            plan.actions.pop()
+            return plan.skip(f"{snapshot.directory.name}: git worktree remove refused: {result.stderr.strip()}")
+    safe_remove(snapshot.directory, root, executables)
+
+
+def strip_snapshot(root, snapshot, plan, executables, apply, superseded=False):
+    for name in SNAPSHOT_CACHES:
+        # The xcarchive holds the dSYMs; drop it only once they are archived,
+        # or when a later release replaced this run and nothing shipped it.
+        if name == "Archives" and not snapshot.published and not superseded:
+            continue
+        cache = snapshot.source / ".build" / name
+        if not cache.exists():
+            continue
+        try:
+            safe_remove(cache, root, executables, apply=False)
+        except CleanupRefused as error:
+            plan.skip(str(error))
+            continue
+        plan.add(f"drop {snapshot.directory.name}/source/.build/{name}")
+        if apply:
+            safe_remove(cache, root, executables)
+    for result in (snapshot.source / ".build/ReleaseTests").glob("*.xcresult"):
+        plan.add(f"drop {snapshot.directory.name}/source/.build/ReleaseTests/{result.name}")
+        if apply:
+            safe_remove(result, root, executables)
+
+
+def prune_releases(root, keep=DEFAULT_KEEP_SNAPSHOTS, apply=False, executables=None, plan=None):
+    """Archive every published snapshot, drop build caches of finished
+    snapshots, and remove all but the newest `keep`. A snapshot without a
+    release (a failed run) keeps its caches for a retry until a newer
+    snapshot is published or it ages out."""
+    plan = plan or Plan()
+    executables = running_executables() if executables is None else executables
+    found = snapshots(root)
+    keep = max(1, keep)
+    unarchived = set()
+    for snapshot in found:
+        if not snapshot.published:
+            continue
+        target = archive_dir(root) / "?"
+        try:
+            target = archive_release(root, snapshot, apply=apply)
+        except CleanupRefused as error:
+            unarchived.add(snapshot.directory.name)
+            plan.skip(str(error))
+            continue
+        if not (target / snapshot.manifest["file"]).is_file():
+            plan.add(f"archive {snapshot.directory.name} -> {target}")
+    old, recent = found[:-keep], found[-keep:]
+    for snapshot in old:
+        # A published release is removed only once its files are archived.
+        if snapshot.directory.name in unarchived:
+            plan.skip(f"{snapshot.directory.name}: not archived, kept")
+            continue
+        remove_snapshot(root, snapshot, plan, executables, apply)
+    for position, snapshot in enumerate(recent):
+        superseded = any(later.published for later in recent[position + 1:])
+        if snapshot.manifest is not None or superseded:
+            strip_snapshot(root, snapshot, plan, executables, apply,
+                           superseded=superseded and not snapshot.published)
+    if apply:
+        git(root, "worktree", "prune", check=False)
+    return plan
+
+
+# --- agent builds and legacy folders ----------------------------------------
+
+def prune_agent_logs(root, keep=DEFAULT_KEEP_LOGS, apply=False, executables=None, plan=None):
+    plan = plan or Plan()
+    logs = build_dir(root) / "AgentBuilds/logs"
+    if not logs.is_dir():
+        return plan
+    runs = sorted((item for item in logs.iterdir() if item.is_dir() and not item.is_symlink()), key=lambda item: item.name)
+    for run in runs[:-keep] if keep > 0 else runs:
+        plan.add(f"remove failure log {run.name}")
+        if apply:
+            safe_remove(run, root, executables or [])
+    return plan
+
+
+def prune_agent_leftovers(root, apply=False, executables=None, plan=None):
+    """Ephemeral agent builds whose process died before cleaning up."""
+    plan = plan or Plan()
+    runs = build_dir(root) / "AgentBuilds/runs"
+    if not runs.is_dir():
+        return plan
+    executables = running_executables() if executables is None else executables
+    for run in sorted(runs.iterdir()):
+        if not run.is_dir() or run.is_symlink():
+            continue
+        if (run / "owner.pid").is_file():
+            try:
+                pid = int((run / "owner.pid").read_text().strip())
+                os.kill(pid, 0)
+                plan.skip(f"agent build {run.name} is still running")
+                continue
+            except (ValueError, ProcessLookupError):
+                pass
+            except PermissionError:
+                plan.skip(f"agent build {run.name} owner cannot be checked")
+                continue
+        try:
+            safe_remove(run, root, executables, apply=False)
+        except CleanupRefused as error:
+            plan.skip(str(error))
+            continue
+        plan.add(f"remove abandoned agent build {run.name}")
+        if apply:
+            safe_remove(run, root, executables)
+    return plan
+
+
+def legacy_folders(root):
+    found = []
+    build = build_dir(root)
+    if build.is_dir():
+        for item in sorted(build.iterdir()):
+            if not item.is_dir() or item.is_symlink() or item.name in FIXED_TOP_LEVEL:
+                continue
+            if item.name.endswith("Validation") or item.name.startswith("DerivedData"):
+                found.append(item)
+    # `swift test --scratch-path .build/<Name>Validation` run inside the
+    # package. SwiftPM's own folders (out, checkouts, repositories, ...) stay.
+    package = package_build_dir(root)
+    if package.is_dir():
+        for item in sorted(package.iterdir()):
+            if item.is_dir() and not item.is_symlink() and item.name.endswith("Validation"):
+                found.append(item)
+    return found
+
+
+def prune_legacy(root, apply=False, executables=None, plan=None):
+    plan = plan or Plan()
+    executables = running_executables() if executables is None else executables
+    for item in legacy_folders(root):
+        try:
+            safe_remove(item, root, executables, apply=False)
+        except CleanupRefused as error:
+            plan.skip(str(error))
+            continue
+        plan.add(f"remove legacy build folder {item.relative_to(Path(root).resolve())}")
+        if apply:
+            safe_remove(item, root, executables)
+    return plan
+
+
+def after_release(root, keep=DEFAULT_KEEP_SNAPSHOTS):
+    """Called by Scripts/release after a successful run. Never raises: the
+    release itself already succeeded."""
+    try:
+        plan = prune_releases(root, keep=keep, apply=True)
+        print("[release] cleanup")
+        plan.print(apply=True)
+    except Exception as error:  # noqa: BLE001 - cleanup must not fail a finished release
+        print(f"[release] cleanup skipped: {error}")
+
+
+def report(root):
+    build = build_dir(root)
+    executables = running_executables()
+    print(f".build: {build}")
+    if not build.is_dir():
+        return
+    for item in sorted(build.iterdir()):
+        if item.is_dir() and not item.is_symlink():
+            note = " (in use)" if in_use(item, executables) else ""
+            print(f"  {human(size_of(item)):>9}  {item.name}{note}")
+    package = package_build_dir(root)
+    if package.is_dir():
+        print(f"swift test: {package}")
+        for item in sorted(package.iterdir()):
+            if item.is_dir() and not item.is_symlink():
+                note = " (legacy, prune --legacy)" if item.name.endswith("Validation") else ""
+                print(f"  {human(size_of(item)):>9}  {item.name}{note}")
+    print("release snapshots (newest last):")
+    for snapshot in snapshots(root):
+        state = "published" if snapshot.published else ("built" if snapshot.manifest else "incomplete")
+        print(f"  {human(size_of(snapshot.directory)):>9}  {snapshot.directory.name}  {state}")
+    archive = archive_dir(root)
+    if archive.is_dir():
+        print(f"release archive: {archive}")
+        for item in sorted(archive.iterdir()):
+            print(f"  {human(size_of(item)):>9}  {item.name}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("report", help="Sizes and what each folder is; deletes nothing")
+    prune = sub.add_parser("prune", help="Show (default) or apply the cleanup")
+    prune.add_argument("--apply", action="store_true", help="Actually delete; without it this is a dry run")
+    prune.add_argument("--keep", type=int, default=DEFAULT_KEEP_SNAPSHOTS, help="Release snapshots to keep")
+    prune.add_argument("--keep-logs", type=int, default=DEFAULT_KEEP_LOGS, help="Agent failure logs to keep")
+    prune.add_argument("--legacy", action="store_true", help="Also remove old *Validation / DerivedData<Name> folders")
+    args = parser.parse_args(argv)
+    if args.command == "report":
+        return report(ROOT)
+    plan = Plan()
+    executables = running_executables()
+    prune_releases(ROOT, keep=args.keep, apply=args.apply, executables=executables, plan=plan)
+    prune_agent_leftovers(ROOT, apply=args.apply, executables=executables, plan=plan)
+    prune_agent_logs(ROOT, keep=args.keep_logs, apply=args.apply, executables=executables, plan=plan)
+    if args.legacy:
+        prune_legacy(ROOT, apply=args.apply, executables=executables, plan=plan)
+    elif legacy_folders(ROOT):
+        plan.skip("legacy folders (add --legacy): " + ", ".join(str(item.relative_to(ROOT)) for item in legacy_folders(ROOT)))
+    print("[build-cleanup]" + ("" if args.apply else " dry run"))
+    plan.print(apply=args.apply)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except CleanupRefused as error:
+        sys.exit(f"[build-cleanup] stopped: {error}")

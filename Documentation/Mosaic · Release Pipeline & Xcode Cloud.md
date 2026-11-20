@@ -16,7 +16,7 @@ Scripts/release --validate            # 当前工作区的全量测试、archive
 默认入口 fetch 远端 `main`，把 SHA 固定到新的 detached checkout，位置为
 `.build/Releases/<时间>-<SHA>-<唯一标识>/source`。不会切换、stash、reset 当前工作区，
 不会把未提交的脚本拷进发布 checkout。若远端 main 尚未包含这条流水线，直接拒绝。
-checkout 与日志、测试结果、包体保留，便于排查；清理时使用 `git worktree remove`。
+成功后由 `Scripts/build-cleanup` 把已发布产物（DMG、release.json、说明、appcast、日志、dSYMs）归档到 `.release-archive/`，删除构建缓存，只保留最新 3 份 checkout（`--keep-snapshots`），旧的用 `git worktree remove`（不加 `--force`）移除。失败的 checkout 保留缓存便于重试；之后一旦有更新的快照发布成功，它的缓存也会被删掉。
 
 顺序固定为：生成工程 → 全量测试 → archive → Developer ID export → 签名验证 →
 app 公证/staple → `Mosaic-<marketing>-<build>.dmg` → DMG 公证/staple → 严格检查。

@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Build or test the Mosaic app for an agent verification task without
+leaving a new multi-GB folder behind.
+
+    Scripts/agent-build build                 # throwaway Debug build, deleted after
+    Scripts/agent-build test -- -only-testing:MosaicCoreTests
+    Scripts/agent-build build --slot app      # reused folder, for an app you launch
+
+A run without `--slot` builds into `.build/AgentBuilds/runs/<id>/` and deletes
+that folder when it ends. On failure the build log and any result bundle are
+moved to `.build/AgentBuilds/logs/<id>/` first; only the newest 20 are kept.
+
+`--slot NAME` builds into `.build/AgentBuilds/slot-NAME/` and keeps it, so
+the next build of the same kind is incremental and the app it produced can
+keep running. Two runs on one slot never overlap: the second waits for the
+first (or fails after `--wait` seconds).
+
+Every run shares one SwiftPM checkout folder, `.build/SourcePackages`, instead
+of a 1 GB copy per DerivedData. Packages are resolved there only under an
+exclusive lock, and only when `Package.resolved` changed; builds read it under
+a shared lock with automatic resolution off, so a resolve never rewrites
+checkouts while another build reads them. The SwiftPM download cache in
+`~/Library/Caches` stays shared as before. `Package.resolved` is never
+updated: versions come from the committed file.
+
+    Scripts/agent-build swift-test -- --filter TaskTests
+
+`swift-test` runs `swift test` in MosaicPackage on its one reused
+`MosaicPackage/.build` (SwiftPM serializes runs on it) with versions pinned
+to `Package.resolved`. A custom `--scratch-path` / `--build-path` is refused:
+each one is a new multi-GB copy that nothing cleans up. On failure the log
+is kept under `.build/AgentBuilds/logs/` like an xcodebuild run.
+"""
+
+import argparse
+import contextlib
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_cleanup():
+    loader = importlib.machinery.SourceFileLoader("build_cleanup", str(Path(__file__).resolve().parent / "build-cleanup"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+cleanup = load_cleanup()
+
+
+class BuildFailed(RuntimeError):
+    def __init__(self, message, log_dir=None):
+        super().__init__(message)
+        self.log_dir = log_dir
+
+
+@contextlib.contextmanager
+def locked(path, mode, wait):
+    """flock on `path`; `mode` is fcntl.LOCK_SH or LOCK_EX."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as handle:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(handle, mode | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise BuildFailed(f"{path.name} is held by another build; waited {wait:.0f}s")
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def xcodebuild():
+    # Tests point this at a stub; nothing else should.
+    return os.environ.get("MOSAIC_AGENT_BUILD_XCODEBUILD", "xcodebuild")
+
+
+def resolved_digest(root):
+    resolved = root / "MosaicPackage/Package.resolved"
+    return hashlib.sha256(resolved.read_bytes()).hexdigest() if resolved.is_file() else "none"
+
+
+def project_arguments(root):
+    return ["-project", str(root / "Mosaic.xcodeproj"), "-scheme", "Mosaic"]
+
+
+def ensure_packages(root, wait, log):
+    """Resolve into the shared folder when Package.resolved changed."""
+    packages = root / ".build/SourcePackages"
+    stamp = packages / ".mosaic-resolved"
+    wanted = resolved_digest(root)
+    if stamp.is_file() and stamp.read_text().strip() == wanted:
+        return packages
+    with locked(root / ".build/SourcePackages.lock", fcntl.LOCK_EX, wait):
+        if stamp.is_file() and stamp.read_text().strip() == wanted:
+            return packages
+        command = [xcodebuild(), "-resolvePackageDependencies", *project_arguments(root),
+                   "-clonedSourcePackagesDirPath", str(packages),
+                   "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates"]
+        if subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT).returncode != 0:
+            raise BuildFailed("package resolution failed")
+        packages.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(wanted + "\n")
+    return packages
+
+
+def build_command(root, action, configuration, derived, packages, result, extra):
+    command = [xcodebuild(), action, *project_arguments(root), "-configuration", configuration,
+               "-derivedDataPath", str(derived), "-clonedSourcePackagesDirPath", str(packages),
+               "-disableAutomaticPackageResolution", "-onlyUsePackageVersionsFromResolvedFile",
+               "-skipPackageUpdates", "-skipMacroValidation"]
+    if action == "test":
+        command += ["-destination", "platform=macOS", "-resultBundlePath", str(result)]
+    return command + list(extra)
+
+
+def keep_failure(root, run_dir, log_path, result, keep_logs):
+    logs = root / ".build/AgentBuilds/logs" / run_dir.name
+    logs.mkdir(parents=True, exist_ok=True)
+    if log_path.exists():
+        shutil.move(str(log_path), logs / log_path.name)
+    if result.exists():
+        shutil.move(str(result), logs / result.name)
+    cleanup.prune_agent_logs(root, keep=keep_logs, apply=True)
+    return logs
+
+
+def swift():
+    """The swift binary; tests point this at a stub."""
+    return os.environ.get("MOSAIC_AGENT_BUILD_SWIFT", "swift")
+
+
+SCRATCH_FLAGS = ("--scratch-path", "--build-path")
+
+
+def run_swift_test(root, extra=(), keep_logs=cleanup.DEFAULT_KEEP_LOGS):
+    root = Path(root).resolve()
+    for argument in extra:
+        if argument.split("=", 1)[0] in SCRATCH_FLAGS:
+            raise BuildFailed(f"{argument.split('=', 1)[0]} is not allowed; swift-test reuses MosaicPackage/.build")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    work = root / ".build/AgentBuilds/runs" / f"{stamp}-swift-test-{uuid.uuid4().hex[:6]}"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "owner.pid").write_text(f"{os.getpid()}\n")
+    log_path = work / "build.log"
+    try:
+        with log_path.open("w") as log:
+            command = [swift(), "test", "--force-resolved-versions", *extra]
+            log.write("$ " + " ".join(command) + "\n")
+            log.flush()
+            with subprocess.Popen(command, cwd=root / "MosaicPackage", stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True) as process:
+                for line in process.stdout:
+                    print(line, end="", flush=True)
+                    log.write(line)
+            if process.returncode != 0:
+                raise BuildFailed(f"swift test failed (exit {process.returncode})")
+    except BaseException as error:
+        logs = keep_failure(root, work, log_path, work / "none.xcresult", keep_logs)
+        if isinstance(error, BuildFailed):
+            error.log_dir = logs
+        raise
+    finally:
+        cleanup.safe_remove(work, root, executables=[])
+    print("[agent-build] swift test succeeded")
+
+
+def run(root, action, configuration="Debug", slot=None, extra=(), wait=1800, keep_logs=cleanup.DEFAULT_KEEP_LOGS):
+    """Returns the DerivedData path for a slot build, or None for a throwaway one."""
+    root = Path(root).resolve()
+    agent_builds = root / ".build/AgentBuilds"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"{stamp}-{action}-{uuid.uuid4().hex[:6]}"
+    if slot is not None:
+        if not slot.replace("-", "").isalnum():
+            raise BuildFailed("slot names are letters, digits and '-'")
+        work = agent_builds / f"slot-{slot}"
+        lock = agent_builds / f"slot-{slot}.lock"
+    else:
+        work = agent_builds / "runs" / name
+        lock = None
+    work.mkdir(parents=True, exist_ok=True)
+    if slot is None:
+        (work / "owner.pid").write_text(f"{os.getpid()}\n")
+    log_path = work / "build.log"
+    result = work / "Result.xcresult"
+    if result.exists():
+        shutil.rmtree(result)
+    succeeded = False
+    try:
+        with (locked(lock, fcntl.LOCK_EX, wait) if lock else contextlib.nullcontext()):
+            with log_path.open("w") as log:
+                packages = ensure_packages(root, wait, log)
+                with locked(root / ".build/SourcePackages.lock", fcntl.LOCK_SH, wait):
+                    command = build_command(root, action, configuration, work / "DerivedData", packages, result, extra)
+                    log.write("$ " + " ".join(command) + "\n")
+                    log.flush()
+                    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+                        for line in process.stdout:
+                            print(line, end="", flush=True)
+                            log.write(line)
+                    if process.returncode != 0:
+                        raise BuildFailed(f"xcodebuild {action} failed (exit {process.returncode})")
+        succeeded = True
+    except BaseException as error:
+        # Any failure, including Ctrl-C, keeps the log and result bundle.
+        logs = keep_failure(root, work, log_path, result, keep_logs)
+        if isinstance(error, BuildFailed):
+            error.log_dir = logs
+        raise
+    finally:
+        if slot is None:
+            # Throwaway run: nothing but the failure log survives.
+            cleanup.safe_remove(work, root, executables=[])
+        elif succeeded:
+            print(f"[agent-build] {action} succeeded; DerivedData kept at {work / 'DerivedData'}")
+    if slot is None:
+        print(f"[agent-build] {action} succeeded; build folder removed")
+        return None
+    return work / "DerivedData"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=["build", "test", "swift-test"])
+    parser.add_argument("--slot", help="Reuse .build/AgentBuilds/slot-NAME and keep it")
+    parser.add_argument("--configuration", default="Debug")
+    parser.add_argument("--wait", type=float, default=1800, help="Seconds to wait for a busy slot or package lock")
+    parser.add_argument("extra", nargs="*", help="Extra xcodebuild (or swift test) arguments, after --")
+    args = parser.parse_args(argv)
+    if args.action == "swift-test":
+        if args.slot:
+            parser.error("--slot is for xcodebuild runs")
+        return run_swift_test(ROOT, extra=args.extra)
+    derived = run(ROOT, args.action, configuration=args.configuration, slot=args.slot,
+                  extra=args.extra, wait=args.wait)
+    if derived is not None and args.action == "build":
+        app = derived / f"Build/Products/{args.configuration}/Mosaic.app"
+        print(f"[agent-build] app: {app}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BuildFailed as error:
+        where = f" Log: {error.log_dir}" if error.log_dir else ""
+        sys.exit(f"[agent-build] {error}.{where}")
+    except cleanup.CleanupRefused as error:
+        sys.exit(f"[agent-build] cleanup refused: {error}")

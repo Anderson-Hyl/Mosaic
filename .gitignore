@@ -3,6 +3,8 @@
 .grok/
 __pycache__/
 .build/
+# Published release files, archived by Scripts/build-cleanup. Never pruned.
+.release-archive/
 .swiftpm/
 .sparkle-signing/
 xcuserdata/

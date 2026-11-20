@@ -38,6 +38,16 @@ def require_clean(root=ROOT):
         raise RuntimeError("Release source is dirty; commit/merge first, or use --validate for local checks")
 
 
+def load_cleanup():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("build_cleanup", str(Path(__file__).resolve().parent / "build-cleanup"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
 def archive_commit(path):
     info = path / "Products/Applications/Mosaic.app/Contents/Info.plist"
     with info.open("rb") as source:
@@ -69,6 +79,11 @@ def source_checkout(args):
         command += ["--profile", args.profile]
     run(*command, cwd=checkout)
     print(f"Release source and artifacts retained at {directory}")
+    if not getattr(args, "keep_all_snapshots", False):
+        # Archive published files, drop this run's build caches, keep the
+        # newest snapshots only. A failed run never reaches this line, so its
+        # checkout stays complete for a retry.
+        load_cleanup().after_release(ROOT, keep=getattr(args, "keep_snapshots", 3))
 
 
 def build_checkout(args):
@@ -153,6 +168,8 @@ def main():
     parser.add_argument("--notes", type=Path, help="Release notes Markdown (required with --publish)")
     parser.add_argument("--archive-input", type=Path, help="Use a downloaded Cloud .xcarchive with the same main SHA")
     parser.add_argument("--profile", default="mosaic-notary", help="Local notarytool keychain profile")
+    parser.add_argument("--keep-snapshots", type=int, default=3, help="Release snapshots kept under .build/Releases after a successful run")
+    parser.add_argument("--keep-all-snapshots", action="store_true", help="Skip the cleanup after a successful run")
     parser.add_argument("--plan", action="store_true", help="Print the sequence without fetching, testing, or building")
     parser.add_argument("--checkout", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -173,6 +190,8 @@ def main():
             print("notarize app → versioned DMG → notarize/staple DMG → strict checks → release.json")
         if args.publish:
             print("sign appcast → upload GitHub Release → verify public download hash → push website/feed")
+        if not args.validate:
+            print(f"on success: archive published files to .release-archive, drop build caches, keep newest {args.keep_snapshots} snapshots")
         return
     if args.validate or args.checkout:
         build_checkout(args)
