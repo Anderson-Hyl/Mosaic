@@ -42,6 +42,10 @@ public struct CanvasFeature {
     public var taskImmersion: TaskImmersion?
     public var taskSessionTileIDs: Set<CanvasNodeID> = []
     public var suspendsTaskInputFocus = false
+    /// Terminal tiles shown in their own window. Mirrored from the app
+    /// feature, which owns it across rooms; the canvas draws a placeholder
+    /// for them. Runtime-only, like maximize.
+    public var poppedOutTileIDs: Set<CanvasNodeID> = []
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -96,7 +100,8 @@ public struct CanvasFeature {
         isOverviewing: isOverviewing,
         taskImmersion: taskImmersion,
         taskSessionTileIDs: taskSessionTileIDs,
-        suspendsTaskInputFocus: suspendsTaskInputFocus
+        suspendsTaskInputFocus: suspendsTaskInputFocus,
+        poppedOutTileIDs: poppedOutTileIDs
       )
     }
 
@@ -910,6 +915,9 @@ public struct CanvasFeature {
         return .none
 
       case let .toggleMaximized(id):
+        // A tile in its own window has nothing on the canvas to fill the
+        // viewport with.
+        if state.poppedOutTileIDs.contains(id) { return .none }
         if state.taskImmersion != nil {
           state.exitTaskImmersion(restoringOrigin: true)
           return .none

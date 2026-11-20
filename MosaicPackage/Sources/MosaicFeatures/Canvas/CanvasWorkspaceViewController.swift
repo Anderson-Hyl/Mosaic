@@ -143,6 +143,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Create-menu Web… / Window…: the sheet lives above this controller.
   public var onBindSurfaceRequested: ((CanvasNodeKind, CanvasPoint) -> Void)?
   public var onStartTask: ((CanvasNodeID) -> Void)?
+  /// Open in New Window / Return to Canvas, from the title bar or the menu.
+  public var onTogglePopOut: ((CanvasNodeID) -> Void)?
+  /// The placeholder of a popped-out tile asks for its window.
+  public var onShowPopOut: ((CanvasNodeID) -> Void)?
+  /// Whether a tile may go into its own window right now.
+  public var canPopOut: ((CanvasNodeID) -> Bool)?
   /// Bind the tile's own running conversation as a Task, no form.
   public var onContinueInTask: ((CanvasNodeID) -> Void)?
   /// Whether the tile's running agent shows an exact conversation to continue.
@@ -420,6 +426,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       nodeChooseWindowRequested: { [weak self] id in
         self?.onChooseWindow?(id)
+      },
+      nodePopOutToggleRequested: { [weak self] id in
+        self?.onTogglePopOut?(id)
+      },
+      nodePopOutWindowRequested: { [weak self] id in
+        self?.onShowPopOut?(id)
       },
       webAddressSubmitted: { [weak self] id, address in
         self?.onWebAddressSubmitted?(id, address)
@@ -1616,6 +1628,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
   }
 
+  /// Whether the tile menu offers Open in New Window or Return to Canvas.
+  enum PopOutMenuState: Equatable {
+    case onCanvas
+    case poppedOut
+  }
+
+  static let popOutItemID = "tile.popOut"
+
   static func tileSettingsEntries(
     kind: CanvasNodeKind,
     currentDigit: Int?,
@@ -1628,6 +1648,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     canClearPrimeSession: Bool = false,
     isTaskSession: Bool = false,
     canContinueInTask: Bool = false,
+    popOut: PopOutMenuState? = nil,
     isPresentingMaximize: Bool = false,
     destinations: [(id: UUID, name: String)] = [],
     workspaceMembership: UUID? = nil,
@@ -1671,6 +1692,20 @@ public final class CanvasWorkspaceViewController: NSViewController {
         entries.append(.item(MosaicContextMenuItem(
           id: Self.primeClearItemID, title: "Unbind Prime Session", systemImage: "link.badge.minus"
         )))
+      }
+      switch popOut {
+      case .onCanvas:
+        entries.append(.item(MosaicContextMenuItem(
+          id: Self.popOutItemID, title: "Open in New Window", systemImage: "macwindow.badge.plus",
+          accessibilityHelp: "Show this terminal in its own window. The tile keeps its place. ⌥⌘N"
+        )))
+      case .poppedOut:
+        entries.append(.item(MosaicContextMenuItem(
+          id: Self.popOutItemID, title: "Return to Canvas", systemImage: "arrow.uturn.backward",
+          accessibilityHelp: "Close the window and show the terminal on the canvas again. ⌥⌘N"
+        )))
+      case nil:
+        break
       }
     }
     // A menu row speaks its neighbours' glyph language. The face itself is the
@@ -1871,6 +1906,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
     return entries
   }
 
+  /// The tile's rect on screen, when it is visible.
+  public func screenFrame(ofNode id: CanvasNodeID) -> NSRect? {
+    workspaceView?.canvasView.screenFrame(ofNode: id)
+  }
+
   /// The gear on a tile's title bar. Anchored at the click that pressed it —
   /// `NSApp.currentEvent` at callback time is that mouse-up.
   private func presentTileSettingsMenu(forNode id: CanvasNodeID) {
@@ -1922,6 +1962,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         canClearPrimeSession: PrimeManualBinding.isClearable(node, taskOwners: store.taskSessionTileIDs),
         isTaskSession: store.taskSessionTileIDs.contains(node.id),
         canContinueInTask: canContinueInTask?(node.id) ?? false,
+        popOut: store.poppedOutTileIDs.contains(node.id)
+          ? .poppedOut
+          : (canPopOut?(node.id) == true ? .onCanvas : nil),
         isPresentingMaximize: store.isPresentingMaximize,
         destinations: moveDestinations,
         workspaceMembership: node.workspaceID,
@@ -1941,6 +1984,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
           return
         case "task.continue":
           self.onContinueInTask?(id)
+          return
+        case Self.popOutItemID:
+          self.onTogglePopOut?(id)
           return
         case "task.reconnect":
           self.onReconnectTask?(id)

@@ -57,6 +57,25 @@ public final class MosaicRootViewController: NSViewController {
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
+  /// Windows of terminal tiles shown outside the canvas. Above the canvas
+  /// controller for the same reason as the session store: it outlives rooms.
+  private lazy var popOutWindows: TerminalPopOutWindows = {
+    let windows = TerminalPopOutWindows(sessions: terminalSessions)
+    windows.onClosed = { [weak self] id in
+      self?.store.send(.tilePopInRequested(id))
+    }
+    windows.onAlwaysOnTopChanged = { [weak self] id, onTop in
+      self?.store.send(.tilePopOutAlwaysOnTopChanged(id, onTop))
+    }
+    return windows
+  }()
+  /// Last known title of each popped-out tile, for a window whose tile is in
+  /// a room that is not loaded.
+  private var popOutTitles: [CanvasNodeID: String] = [:]
+  /// Where a tile was on screen when it was popped out from the UI.
+  private var popOutOrigins: [CanvasNodeID: NSRect] = [:]
+  /// Pop-outs the user asked for: their new window takes the keyboard.
+  private var popOutActivations: Set<CanvasNodeID> = []
   /// Window captures, owned here for the same reason: a canvas rebuild must not
   /// drop a tile's binding, and the store is what re-opens the stream.
   private let windowStreams = WindowStreamSessionStore()
@@ -241,6 +260,7 @@ public final class MosaicRootViewController: NSViewController {
       self.applySoundtrackTransport(self.store.soundtrack)
       self.syncAttentionFocus()
       self.refreshAttentionPill()
+      self.syncPopOutWindows()
       self.canvasController?.applyPathFocus(self.store.pathFocus)
       if self.store.isModalSheetPresented || self.store.isAppLocked {
         self.dismissFocusSwitch(commit: false)
@@ -1120,6 +1140,79 @@ public final class MosaicRootViewController: NSViewController {
     )
   }
 
+  // MARK: - Pop-out windows
+
+  /// Open in New Window, or Return to Canvas for a tile already out.
+  private func togglePopOut(_ id: CanvasNodeID) {
+    if store.poppedOutTiles[id] != nil {
+      store.send(.tilePopInRequested(id))
+      return
+    }
+    guard canPopOut(id) else {
+      if AppFeature.canPopOut(id, state: store.state), !terminalSessions.isRunning(id) {
+        showStatusToast("Start the shell first.", theme: MosaicTheme(tint: store.tint))
+      }
+      return
+    }
+    // A maximized tile fills the screen; its window opens at the tile's size.
+    if !store.canvas.isPresentingMaximize {
+      popOutOrigins[id] = canvasController?.screenFrame(ofNode: id)
+    }
+    popOutActivations.insert(id)
+    store.send(.tilePopOutRequested(id))
+  }
+
+  /// A running terminal or agent tile that is not a Task owner.
+  private func canPopOut(_ id: CanvasNodeID) -> Bool {
+    AppFeature.canPopOut(id, state: store.state) && terminalSessions.isRunning(id)
+  }
+
+  private func syncPopOutWindows() {
+    let popped = store.poppedOutTiles
+    let taskOwners = Set(store.tasks.map(\.sessionTileID))
+    var tiles: [TerminalPopOutWindows.Tile] = []
+    for (id, entry) in popped.sorted(by: { $0.key.rawValue.uuidString < $1.key.rawValue.uuidString }) {
+      // Became a Task owner while out (Start Task, Continue in Task): the Task
+      // view shows its terminal, so it goes back.
+      if taskOwners.contains(id) {
+        store.send(.tilePopInRequested(id))
+        continue
+      }
+      let node = store.canvas.nodes[id: id]
+      if let node { popOutTitles[id] = node.profileTitle }
+      tiles.append(
+        TerminalPopOutWindows.Tile(
+          id: id,
+          title: popOutTitles[id] ?? "Terminal",
+          isAlwaysOnTop: entry.isAlwaysOnTop,
+          screenFrame: popOutOrigins.removeValue(forKey: id),
+          canvasSize: node.map { NSSize(width: $0.frame.width, height: $0.frame.height) }
+            ?? NSSize(width: 640, height: 400),
+          activates: popOutActivations.contains(id)
+        )
+      )
+    }
+    popOutTitles = popOutTitles.filter { popped[$0.key] != nil }
+    let opened = popOutWindows.openTileIDs
+    popOutWindows.sync(tiles, theme: MosaicTheme(tint: store.tint), locked: store.isAppLocked)
+    // Raise a window the user just opened once more on the next turn: leaving
+    // maximize brings the main window forward in the same pass.
+    for id in popOutActivations where popOutWindows.isOpen(id) && !opened.contains(id) {
+      DispatchQueue.main.async { [weak self] in self?.popOutWindows.focus(id) }
+    }
+    popOutActivations = popOutActivations.filter { popped[$0] != nil && !popOutWindows.isOpen($0) }
+    if let request = store.popOutFocusRequest {
+      popOutWindows.focus(request.tileID)
+      store.send(.popOutFocusRequestConsumed(revision: request.revision))
+    }
+  }
+
+  @objc public func mosaicTogglePopOut(_ sender: Any?) {
+    guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return }
+    guard let id = store.canvas.focusedNodeID ?? store.canvas.selection.first else { return }
+    togglePopOut(id)
+  }
+
   /// Matches title-bar maximize: restore if already presenting; otherwise
   /// maximize the focused/selected tile, or the active workspace region.
   private func toggleMaximizeFromKeyboard() {
@@ -1308,6 +1401,15 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.canContinueInTask = { [weak self] id in
       self?.canContinueInTask(id) ?? false
+    }
+    canvas.onTogglePopOut = { [weak self] id in
+      self?.togglePopOut(id)
+    }
+    canvas.onShowPopOut = { [weak self] id in
+      self?.popOutWindows.focus(id)
+    }
+    canvas.canPopOut = { [weak self] id in
+      self?.canPopOut(id) ?? false
     }
     canvas.onStartTaskAtPoint = { [weak self] point, viewport in
       self?.store.send(.taskStartAtPointRequested(point, viewport: viewport))
@@ -2690,6 +2792,14 @@ public final class MosaicRootViewController: NSViewController {
       return !store.canvas.isPresentingMaximize && !store.canvas.isPresentingTask
     case #selector(mosaicToggleMaximize(_:)):
       return true
+    case #selector(mosaicTogglePopOut(_:)):
+      guard let id = store.canvas.focusedNodeID ?? store.canvas.selection.first else {
+        menuItem.title = "Open in New Window"
+        return false
+      }
+      let isOut = store.poppedOutTiles[id] != nil
+      menuItem.title = isOut ? "Return to Canvas" : "Open in New Window"
+      return !store.isAppLocked && (isOut || canPopOut(id))
     case #selector(mosaicNew(_:)):
       return store.phase == .ready
         && store.roomID != nil
@@ -2712,6 +2822,8 @@ public final class MosaicRootViewController: NSViewController {
     case #selector(mosaicGoHome(_:)):
       return canGoHome
     case #selector(mosaicCloseTile(_:)):
+      // A pop-out window renames it while it is key.
+      menuItem.title = "Close Tile"
       return canCloseTile
     default:
       return true
@@ -3113,6 +3225,8 @@ public final class MosaicRootViewController: NSViewController {
     )
     guard let next else { return }
     terminalSessions.attention.focus(for: next)
+    // A tile in its own window is answered there, whichever room it is from.
+    if popOutWindows.focus(next) { return }
     let loaded = Set(store.canvas.nodes.map(\.id))
     if let jump = Self.waitingJump(id: next, loaded: loaded, elsewhere: waitingElsewhere) {
       switch jump {

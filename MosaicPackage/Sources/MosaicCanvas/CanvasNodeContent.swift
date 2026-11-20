@@ -37,6 +37,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var maximizedNodeID: CanvasNodeID?
   public var taskSessionTileIDs: Set<CanvasNodeID> = []
   public var taskImmersionNodeID: CanvasNodeID?
+  /// Terminal tiles shown in their own window: drawn as a placeholder.
+  public var poppedOutTileIDs: Set<CanvasNodeID> = []
+  public var onNodePopOutToggleRequested: ((CanvasNodeID) -> Void)?
+  public var onNodePopOutWindowRequested: ((CanvasNodeID) -> Void)?
   public var onTaskImmersionRequested: ((CanvasNodeID) -> Void)?
   public var onNodeMaximizeToggleRequested: ((CanvasNodeID) -> Void)?
   public var onNodeCloseRequested: ((CanvasNodeID) -> Void)?
@@ -248,6 +252,13 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         isTaskSession: taskSessionTileIDs.contains(node.id),
         isImmersed: taskImmersionNodeID == node.id
       )
+      terminal.setPoppedOut(poppedOutTileIDs.contains(node.id))
+      terminal.onRequestTogglePopOut = { [weak self] in
+        self?.onNodePopOutToggleRequested?(node.id)
+      }
+      terminal.onRequestShowPopOut = { [weak self] in
+        self?.onNodePopOutWindowRequested?(node.id)
+      }
       terminal.onRequestEnterTask = { [weak self] in
         self?.onTaskImmersionRequested?(node.id)
       }
@@ -428,6 +439,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         isTaskSession: taskSessionTileIDs.contains(node.id),
         isImmersed: taskImmersionNodeID == node.id
       )
+      terminal.setPoppedOut(poppedOutTileIDs.contains(node.id))
       terminal.apply(
         node: node,
         tier: tier,

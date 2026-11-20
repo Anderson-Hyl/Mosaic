@@ -104,6 +104,12 @@ the Team Ghost mp3. Do not edit Palmier Timeline 1; the preview lives on the
 `guitar-drum` timeline. The in-app proof reel stays
 `Documentation/Mosaic · Product Tour.md`.
 
+When working on **tile pop-out windows** (a terminal tile in its own window,
+`poppedOutTiles`, `TerminalPopOutWindows`, `mosaic_pop_out_tile`), also read
+`Documentation/Mosaic · Tile Pop-out Windows.md`. Pop-out is runtime only —
+not SQLite, not undo — and closing the window returns the terminal to the
+canvas; it never closes the tile.
+
 When working on **UI redesign**, design tokens, selection language, workspace
 chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
 state, NodeView metrics), also read:

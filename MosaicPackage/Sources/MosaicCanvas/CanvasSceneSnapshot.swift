@@ -19,6 +19,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   public var taskImmersion: TaskImmersion?
   public var taskSessionTileIDs: Set<CanvasNodeID>
   public var suspendsTaskInputFocus: Bool
+  /// Terminal tiles shown in their own window; the canvas draws a
+  /// placeholder in their place.
+  public var poppedOutTileIDs: Set<CanvasNodeID>
 
   public init(
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -32,7 +35,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     isOverviewing: Bool = false,
     taskImmersion: TaskImmersion? = nil,
     taskSessionTileIDs: Set<CanvasNodeID> = [],
-    suspendsTaskInputFocus: Bool = false
+    suspendsTaskInputFocus: Bool = false,
+    poppedOutTileIDs: Set<CanvasNodeID> = []
   ) {
     self.workspaces = workspaces
     self.nodes = nodes
@@ -46,6 +50,7 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.taskImmersion = taskImmersion
     self.taskSessionTileIDs = taskSessionTileIDs
     self.suspendsTaskInputFocus = suspendsTaskInputFocus
+    self.poppedOutTileIDs = poppedOutTileIDs
   }
 
   /// Feature-facing initializer. Durable workspace values and compatibility
@@ -64,7 +69,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     isOverviewing: Bool = false,
     taskImmersion: TaskImmersion? = nil,
     taskSessionTileIDs: Set<CanvasNodeID> = [],
-    suspendsTaskInputFocus: Bool = false
+    suspendsTaskInputFocus: Bool = false,
+    poppedOutTileIDs: Set<CanvasNodeID> = []
   ) {
     self.workspaces = workspaceDomains.map { workspace in
       let presentation = workspacePresentations.first { $0.id == workspace.id }
@@ -84,6 +90,7 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.taskImmersion = taskImmersion
     self.taskSessionTileIDs = taskSessionTileIDs
     self.suspendsTaskInputFocus = suspendsTaskInputFocus
+    self.poppedOutTileIDs = poppedOutTileIDs
   }
 
   public func node(id: CanvasNodeID) -> CanvasNode? {
@@ -171,6 +178,10 @@ public struct CanvasSceneCallbacks: Sendable {
   /// A window-stream tile wants the window picker. The picker is a sheet over
   /// the whole window, which is not the canvas's to present.
   public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// A terminal tile's pop-out button: into its own window, or back.
+  public var nodePopOutToggleRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// The placeholder of a popped-out tile was clicked: raise its window.
+  public var nodePopOutWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
   public var gitFollowContainer: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
   public var gitMoveIntoWorkspace: @MainActor @Sendable (CanvasNodeID, UUID) -> Void = { _, _ in }
   public var gitBindContainer: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
@@ -270,6 +281,8 @@ public struct CanvasSceneCallbacks: Sendable {
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeSettingsRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeChooseWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    nodePopOutToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    nodePopOutWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     webAddressSubmitted:
       @escaping @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void = { _, _ in },
     stickyColorChanged:
@@ -301,6 +314,8 @@ public struct CanvasSceneCallbacks: Sendable {
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested
     self.nodeChooseWindowRequested = nodeChooseWindowRequested
+    self.nodePopOutToggleRequested = nodePopOutToggleRequested
+    self.nodePopOutWindowRequested = nodePopOutWindowRequested
     self.webAddressSubmitted = webAddressSubmitted
     self.stickyColorChanged = stickyColorChanged
     self.copiedToPasteboard = copiedToPasteboard

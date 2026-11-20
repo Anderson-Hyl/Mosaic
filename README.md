@@ -144,7 +144,8 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | `mosaic_update_tile` | retitle any tile; rewrite a note's body |
 | `mosaic_move_tile` | move, resize or raise — geometry never changes membership |
 | `mosaic_delete_tile` | remove a tile (its shell too, for a terminal) |
-| `mosaic_focus_tile` | move the user's camera to a tile (maximizes it while fullscreen) |
+| `mosaic_focus_tile` | move the user's camera to a tile (maximizes it while fullscreen; raises its window when popped out) |
+| `mosaic_pop_out_tile` | show a running terminal or agent tile in its own window, or return it to the canvas |
 | `mosaic_set_tile_shortcut` | assign or remove a tile's ⌘-digit camera shortcut |
 
 **Windows** — a `windowStream` tile shows another app's window. Pixels only:

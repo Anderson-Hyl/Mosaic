@@ -68,7 +68,9 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     _ sender: NSApplication,
     hasVisibleWindows flag: Bool
   ) -> Bool {
-    if !flag {
+    // A visible pop-out window makes `flag` true, but the main window can
+    // still be parked in the menu bar: bring it back either way.
+    if !flag || windowController?.isParkedInMenuBar == true {
       windowController?.restoreFromMenuBar()
     }
     return true

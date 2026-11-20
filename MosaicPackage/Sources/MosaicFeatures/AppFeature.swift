@@ -263,6 +263,9 @@ public enum AgentCommand: Equatable, Sendable {
   case focusTile(id: CanvasNodeID)
   /// Assigns (or, with nil, removes) a tile's ⌘-digit camera shortcut.
   case setTileShortcut(id: CanvasNodeID, digit: Int?)
+  /// Shows a terminal tile in its own window (`poppedOut` true) or puts it
+  /// back on the canvas. `alwaysOnTop` nil leaves the window level as is.
+  case popOutTile(id: CanvasNodeID, poppedOut: Bool, alwaysOnTop: Bool?)
 
   // MARK: Presentation
   /// What the user is looking at: a tile fullscreen, or (nil) the canvas.
@@ -280,6 +283,24 @@ public enum AgentCommand: Equatable, Sendable {
   /// Cover the windows with rain until the user unlocks. There is no unlock
   /// command — that stays Touch ID / password.
   case lock
+}
+
+/// A terminal tile shown in its own window instead of on the canvas.
+/// Runtime-only: not SQLite, not undo; every tile is back on the canvas after
+/// a relaunch. The window outlives a room switch.
+public struct PoppedOutTile: Equatable, Sendable {
+  public var isAlwaysOnTop: Bool
+
+  public init(isAlwaysOnTop: Bool = false) {
+    self.isAlwaysOnTop = isAlwaysOnTop
+  }
+}
+
+/// "Show me this tile" for a tile in its own window: the root raises the
+/// window and consumes the request by revision.
+public struct PopOutFocusRequest: Equatable, Sendable {
+  public var tileID: CanvasNodeID
+  public var revision: Int
 }
 
 /// What an agent can put on screen fullscreen.
@@ -457,6 +478,13 @@ public struct AppFeature {
     /// what undo stepped back over; any fresh edit clears it.
     public var undoStack: [CanvasMemento]
     public var redoStack: [CanvasMemento]
+    /// Terminal tiles shown in their own window. Survives room switches; the
+    /// loaded canvas gets a mirror in `canvas.poppedOutTileIDs`.
+    public var poppedOutTiles: [CanvasNodeID: PoppedOutTile] = [:]
+    /// Maximize, ⌘-digit, Jump, focus and present on a popped-out tile raise
+    /// its window instead.
+    public var popOutFocusRequest: PopOutFocusRequest?
+    var popOutFocusRevision = 0
     /// Non-nil while the post-deletion undo card is up.
     public var undoToast: UndoToast?
     /// Membership connect that may need a live-session directory toast.
@@ -769,6 +797,12 @@ public struct AppFeature {
     case roomLoaded(RoomSnapshot)
     case tasksLoaded([MosaicTask])
     case taskImmersionRequested(ownerID: CanvasNodeID, viewport: CanvasViewport)
+    /// Open in New Window: the tile's terminal moves into its own window.
+    case tilePopOutRequested(CanvasNodeID)
+    /// The window closed, or Return to Canvas: the terminal goes back.
+    case tilePopInRequested(CanvasNodeID)
+    case tilePopOutAlwaysOnTopChanged(CanvasNodeID, Bool)
+    case popOutFocusRequestConsumed(revision: Int)
     case taskReviewDelivered(TaskReviewCompletion)
     /// Runtime-only status line for a Prime review; never removes a review tile.
     case taskPrimeReviewReceipt(taskID: UUID, summary: String)
@@ -1559,6 +1593,9 @@ public struct AppFeature {
         return persistActiveWorkspaceEffect(roomID: roomID, workspaceID: workspaceID)
 
       case let .tileSelected(roomID, tileID):
+        if roomID != state.roomID, Self.requestPopOutFocus(tileID, state: &state) {
+          return .none
+        }
         if roomID == state.roomID {
           guard state.canvas.nodes[id: tileID] != nil else { return .none }
           return .send(.canvas(.focusTile(tileID, fit: true)))
@@ -1677,6 +1714,7 @@ public struct AppFeature {
           viewSize: state.canvas.viewSize
         )
         state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        state.canvas.poppedOutTileIDs = Set(state.poppedOutTiles.keys)
         let completedReviews = state.completedTaskReviewTileIDs
         state.canvas.nodes.removeAll { completedReviews.contains($0.id) }
         state.expandedWorkspaceID = nil
@@ -2863,6 +2901,33 @@ public struct AppFeature {
         guard state.canvas.nodes[id: id] != nil else { return .none }
         return .send(.canvas(.focusTile(id, fit: false)))
 
+      case let .tilePopOutRequested(id):
+        return Self.popOut(id, alwaysOnTop: nil, state: &state)
+
+      case let .tilePopInRequested(id):
+        guard state.poppedOutTiles.removeValue(forKey: id) != nil else { return .none }
+        state.canvas.poppedOutTileIDs = Set(state.poppedOutTiles.keys)
+        return .none
+
+      case let .popOutFocusRequestConsumed(revision):
+        if state.popOutFocusRequest?.revision == revision { state.popOutFocusRequest = nil }
+        return .none
+
+      case let .canvas(.toggleMaximized(id)):
+        // CanvasFeature ignores it for a popped-out tile; looking at it means
+        // its window.
+        _ = Self.requestPopOutFocus(id, state: &state)
+        return .none
+
+      case let .tilePopOutAlwaysOnTopChanged(id, onTop):
+        guard state.poppedOutTiles[id] != nil else { return .none }
+        state.poppedOutTiles[id]?.isAlwaysOnTop = onTop
+        return .none
+
+      case let .agent(.popOutTile(id, poppedOut, alwaysOnTop)):
+        guard poppedOut else { return .send(.tilePopInRequested(id)) }
+        return Self.popOut(id, alwaysOnTop: alwaysOnTop, state: &state)
+
       case let .agent(.setTileShortcut(id, digit)):
         guard state.canvas.nodes[id: id] != nil else { return .none }
         guard digit.map(CanvasNode.shortcutDigits.contains) ?? true else { return .none }
@@ -3001,6 +3066,8 @@ public struct AppFeature {
         switch target {
         case let .tile(id):
           guard state.canvas.nodes[id: id] != nil else { return .none }
+          // Raise its window; the Task view, if up, stays.
+          if Self.requestPopOutFocus(id, state: &state) { return .none }
           if let immersion = state.canvas.taskImmersion {
             if id == immersion.sessionTileID {
               state.canvas.showTaskSurface(nil)
@@ -3531,6 +3598,7 @@ public struct AppFeature {
           viewSize: state.canvas.viewSize
         )
         state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        state.canvas.poppedOutTileIDs = Set(state.poppedOutTiles.keys)
         let completedReviews = state.completedTaskReviewTileIDs
         state.canvas.nodes.removeAll { completedReviews.contains($0.id) }
         state.phase = .ready
@@ -3596,6 +3664,14 @@ public struct AppFeature {
         }
         Self.ensureFocusedMemberIsPresented(state: &state)
         Self.collapseWorkspaceForUnrelatedFocus(state: &state)
+        // The camera went to the placeholder; the tile itself is its window.
+        if case let .canvas(.focusTile(id, _)) = action {
+          _ = Self.requestPopOutFocus(id, state: &state)
+        } else if case let .canvas(.shortcutTriggered(digit)) = action,
+          let id = state.canvas.nodes.first(where: { $0.shortcutDigit == digit })?.id
+        {
+          _ = Self.requestPopOutFocus(id, state: &state)
+        }
         return persistCanvasEffect(state: state)
 
       case .canvas(.taskImmersionSurfaceRequested), .canvas(.taskImmersionExited):
@@ -4229,6 +4305,44 @@ public struct AppFeature {
     return matches.count == 1 && matches[0].isFolded
   }
 
+  /// Whether a tile can go into its own window: a terminal or agent tile on
+  /// the loaded canvas that is not a Task owner. A Task shows its owner's
+  /// terminal inside the Task view, which a second window would take away.
+  static func canPopOut(_ id: CanvasNodeID, state: State) -> Bool {
+    guard let node = state.canvas.nodes[id: id],
+      node.kind == .terminal || node.kind == .agent
+    else { return false }
+    return !state.tasks.contains(where: { $0.sessionTileID == id })
+  }
+
+  /// Records a request to raise the tile's window. False when the tile is on
+  /// the canvas.
+  static func requestPopOutFocus(_ id: CanvasNodeID, state: inout State) -> Bool {
+    guard state.poppedOutTiles[id] != nil else { return false }
+    state.popOutFocusRevision += 1
+    state.popOutFocusRequest = PopOutFocusRequest(tileID: id, revision: state.popOutFocusRevision)
+    return true
+  }
+
+  private static func popOut(
+    _ id: CanvasNodeID,
+    alwaysOnTop: Bool?,
+    state: inout State
+  ) -> Effect<Action> {
+    if var existing = state.poppedOutTiles[id] {
+      if let alwaysOnTop { existing.isAlwaysOnTop = alwaysOnTop }
+      state.poppedOutTiles[id] = existing
+      return .none
+    }
+    guard canPopOut(id, state: state) else { return .none }
+    state.poppedOutTiles[id] = PoppedOutTile(isAlwaysOnTop: alwaysOnTop ?? false)
+    state.canvas.poppedOutTileIDs = Set(state.poppedOutTiles.keys)
+    if state.canvas.maximizedNodeID == id {
+      return .send(.canvas(.exitMaximized))
+    }
+    return .none
+  }
+
   private static func endPresentation(
     of nodeIDs: Set<CanvasNodeID>,
     state: inout State
@@ -4436,6 +4550,10 @@ public struct AppFeature {
       switch pick {
       case let .tile(id, fullscreen):
         guard state.canvas.nodes[id: id] != nil else { return .none }
+        if Self.requestPopOutFocus(id, state: &state) {
+          state.recordFocus(id)
+          return .none
+        }
         state.cancelOverview()
         state.canvas.focusTile(id, fit: true)
         Self.ensureFocusedMemberIsPresented(state: &state)
@@ -4458,6 +4576,11 @@ public struct AppFeature {
             source: .sidebar
           )
         )
+
+      case let .elsewhere(_, tileID, _) where state.poppedOutTiles[tileID] != nil:
+        // In its own window: no room switch needed to show it.
+        _ = Self.requestPopOutFocus(tileID, state: &state)
+        return .none
 
       case let .elsewhere(roomID, tileID, fullscreen):
         state.cancelOverview()

@@ -15,6 +15,10 @@ final class TerminalNodeView: NSView {
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
   var onRequestEnterTask: (() -> Void)?
+  /// The title-bar button: into its own window, or back onto the canvas.
+  var onRequestTogglePopOut: (() -> Void)?
+  /// The placeholder of a popped-out tile: raise its window.
+  var onRequestShowPopOut: (() -> Void)?
   /// An agent tile remembered a session id Mosaic did not choose (Codex).
   var onSessionBound: ((String) -> Void)?
   /// Session ids already stored on other agent tiles, so Codex adoption
@@ -28,6 +32,9 @@ final class TerminalNodeView: NSView {
   private var isMaximized = false
   private var isTaskSession = false
   private var isTaskImmersed = false
+  /// The terminal lives in its own window. The tile keeps its place, links
+  /// and size and shows a placeholder; it must not take the terminal back.
+  private(set) var isPoppedOut = false
   private var paintedTheme: MosaicTheme?
   private var paintedTier: NodeRenderTier?
   private var paintedSelected: Bool?
@@ -52,6 +59,12 @@ final class TerminalNodeView: NSView {
     systemImage: "arrow.up.left.and.arrow.down.right",
     accessibilityLabel: "Maximize"
   )
+  let popOutButton = TileTitleBarButton(
+    systemImage: TerminalNodeView.popOutSymbol,
+    accessibilityLabel: "Open in New Window"
+  )
+  static let popOutSymbol = "macwindow.badge.plus"
+  static let popInSymbol = "arrow.uturn.backward"
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
@@ -115,13 +128,21 @@ final class TerminalNodeView: NSView {
     addSubview(avatarView)
 
     emptyState.translatesAutoresizingMaskIntoConstraints = false
-    emptyState.onAction = { [weak self] in self?.startFreshSession() }
+    emptyState.onAction = { [weak self] in
+      guard let self else { return }
+      if self.isPoppedOut {
+        self.onRequestShowPopOut?()
+      } else {
+        self.startFreshSession()
+      }
+    }
     addSubview(emptyState)
 
     enterTaskButton.translatesAutoresizingMaskIntoConstraints = false
     enterTaskButton.isHidden = true
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
+    popOutButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
@@ -130,6 +151,7 @@ final class TerminalNodeView: NSView {
     addSubview(enterTaskButton)
     addSubview(settingsButton)
     addSubview(maximizeButton)
+    addSubview(popOutButton)
     addSubview(closeButton)
     addSubview(shortcutBadge)
     addSubview(attentionDot)
@@ -137,6 +159,7 @@ final class TerminalNodeView: NSView {
     enterTaskButton.onActivate = { [weak self] in self?.onRequestEnterTask?() }
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
+    popOutButton.onActivate = { [weak self] in self?.onRequestTogglePopOut?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
     // The chord reads as part of the title — "Repo shell ⌘3" — not as another
@@ -194,7 +217,10 @@ final class TerminalNodeView: NSView {
       maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      popOutButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      popOutButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      settingsButton.trailingAnchor.constraint(equalTo: popOutButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
       enterTaskButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       enterTaskButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -257,7 +283,9 @@ final class TerminalNodeView: NSView {
     titleLabel.stringValue = profile.map { "\($0.name) · \(node.agentTool?.title ?? node.title)" } ?? node.title
     titleLabel.toolTip = profile.map { "\($0.name)\n\($0.instructions)" }
     settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
+    // Nothing of a popped-out tile is on the canvas to fill the viewport with.
+    maximizeButton.isHidden = tier == .thumbnail || isPoppedOut
+    updatePopOutButton()
     closeButton.isHidden = tier == .thumbnail
     updateTaskChrome()
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
@@ -268,6 +296,7 @@ final class TerminalNodeView: NSView {
     // buttons read undersized.
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
+    popOutButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
     maximizeButton.setSystemImage(
       isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -288,6 +317,17 @@ final class TerminalNodeView: NSView {
       lastExitCode = nil
     }
     updateStatusText()
+
+    if isPoppedOut {
+      // The window owns the terminal. `detachTerminal` only lets go of a
+      // terminal parented here, so it never pulls it out of the window.
+      wantsTerminal = false
+      mayStartSession = false
+      detachTerminal()
+      emptyState.isHidden = tier == .thumbnail
+      applyColorsIfNeeded()
+      return
+    }
 
     switch tier {
     case .thumbnail:
@@ -334,6 +374,20 @@ final class TerminalNodeView: NSView {
     self.isTaskSession = isTaskSession
     self.isTaskImmersed = isImmersed
     updateTaskChrome()
+    updatePopOutButton()
+  }
+
+  /// Task owners show their terminal inside the Task view; a second window
+  /// would take it away. Recomputed when Task ownership changes as well as on
+  /// apply, since the Task list can arrive after the tile was built.
+  private func updatePopOutButton() {
+    popOutButton.isHidden = tier == .thumbnail || isTaskSession
+    let title = isPoppedOut ? "Return to Canvas" : "Open in New Window"
+    popOutButton.setSystemImage(
+      isPoppedOut ? Self.popInSymbol : Self.popOutSymbol,
+      accessibilityLabel: title
+    )
+    popOutButton.toolTip = title
   }
 
   private func updateTaskChrome() {
@@ -343,6 +397,19 @@ final class TerminalNodeView: NSView {
     badgeToTaskConstraint?.isActive = showsEntry
     enterTaskButton.setProminent(isMaximized)
     enterTaskButton.apply(tint: theme.colors.grayText)
+  }
+
+  /// Moves the tile between its canvas body and a placeholder for the window
+  /// that now shows its terminal.
+  func setPoppedOut(_ poppedOut: Bool) {
+    guard poppedOut != isPoppedOut else { return }
+    isPoppedOut = poppedOut
+    if poppedOut {
+      wantsTerminal = false
+      mayStartSession = false
+      detachTerminal()
+    }
+    refreshSession()
   }
 
   func refreshSession() {
@@ -417,6 +484,16 @@ final class TerminalNodeView: NSView {
     let subject = launchSubject ?? "shell"
     let message: String
     let action: String?
+    if isPoppedOut {
+      emptyState.apply(
+        symbol: "macwindow",
+        message: "\(appliedNode?.profileTitle ?? subject) is in its own window.",
+        actionTitle: "Show Window",
+        theme: theme,
+        compact: TileChrome.isEmptyStateCompact(in: bounds)
+      )
+      return
+    }
     if sessions.restartingIntoTask.contains(nodeID), !sessions.isRunning(nodeID) {
       message = "Restarting \(subject) in Task on the same conversation…"
       action = nil
@@ -451,7 +528,7 @@ final class TerminalNodeView: NSView {
   /// Starts a shell on a tile that has none — after `exit`, or on a tile that
   /// was never opened.
   func startFreshSession() {
-    guard appliedNode?.agentConfiguration?.requiresExplicitResume != true else { return }
+    guard !isPoppedOut, appliedNode?.agentConfiguration?.requiresExplicitResume != true else { return }
     refreshLaunchPlan()
     shellDidExit = false
     lastExitCode = nil
@@ -482,6 +559,7 @@ final class TerminalNodeView: NSView {
     let local = convert(point, from: superview)
     if (!enterTaskButton.isHidden && enterTaskButton.frame.contains(local))
       || settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+      || (!popOutButton.isHidden && popOutButton.frame.contains(local))
       || closeButton.frame.contains(local)
     {
       return super.hitTest(point)
@@ -506,6 +584,10 @@ final class TerminalNodeView: NSView {
   /// A click on a focused tile with no running shell starts one. This is the
   /// way back after `exit`, and it is what the placeholder copy promises.
   override func mouseDown(with event: NSEvent) {
+    if isPoppedOut, tier == .live {
+      onRequestShowPopOut?()
+      return
+    }
     guard tier == .live, attachedTerminal == nil else {
       super.mouseDown(with: event)
       return
@@ -690,23 +772,11 @@ final class TerminalNodeView: NSView {
     enterTaskButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
+    popOutButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
 
     guard let attachedTerminal else { return }
-    withEffectiveAppearance {
-      // Resolve inside the appearance block: SwiftTerm converts straight to
-      // sRGB, so a dynamic colour has to be resolved against this view first.
-      let background = theme.colors.background
-      attachedTerminal.nativeBackgroundColor = background
-      attachedTerminal.nativeForegroundColor = theme.colors.text
-      attachedTerminal.caretColor = theme.colors.accent
-
-      // `nativeBackgroundColor`'s setter only repaints the emulator palette —
-      // the view's own layer keeps the colour it was built with (black), and
-      // that shows through anywhere the character grid doesn't reach: the
-      // remainder past a whole number of rows/columns reads as a black border.
-      attachedTerminal.layer?.backgroundColor = background.cgColor
-    }
+    TerminalPalette.apply(theme, to: attachedTerminal, resolvedIn: self)
   }
 
   override func viewDidChangeEffectiveAppearance() {

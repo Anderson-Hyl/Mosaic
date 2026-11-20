@@ -414,6 +414,7 @@ public final class InfiniteCanvasNSView: NSView {
     factory.theme = theme
     factory.selection = snapshot.selection
     factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
+    factory.poppedOutTileIDs = snapshot.poppedOutTileIDs
     factory.taskImmersionNodeID = snapshot.taskImmersion?.sessionTileID
     factory.onTaskImmersionRequested = { [weak self] id in
       self?.callbacks.taskImmersionRequested(id)
@@ -502,6 +503,12 @@ public final class InfiniteCanvasNSView: NSView {
     }
     factory.onNodeChooseWindowRequested = { [weak self] id in
       self?.callbacks.nodeChooseWindowRequested(id)
+    }
+    factory.onNodePopOutToggleRequested = { [weak self] id in
+      self?.callbacks.nodePopOutToggleRequested(id)
+    }
+    factory.onNodePopOutWindowRequested = { [weak self] id in
+      self?.callbacks.nodePopOutWindowRequested(id)
     }
     factory.onWebAddressSubmitted = { [weak self] id, address in
       guard let self else { return }
@@ -993,6 +1000,7 @@ public final class InfiniteCanvasNSView: NSView {
     let resumingTaskInputFocus = self.snapshot.suspendsTaskInputFocus && !snapshot.suspendsTaskInputFocus
     let immersionChanged = snapshot.taskImmersion != previousImmersion
     let taskSessionsChanged = snapshot.taskSessionTileIDs != self.snapshot.taskSessionTileIDs
+    let poppedOutChanged = snapshot.poppedOutTileIDs != self.snapshot.poppedOutTileIDs
     let immersionBoundaryChanged = snapshot.taskImmersion?.taskID != previousImmersion?.taskID
     if snapshot.taskImmersion?.presentedNodeID != previousImmersion?.presentedNodeID {
       taskBoundaryLayer.removeAllAnimations()
@@ -1038,6 +1046,7 @@ public final class InfiniteCanvasNSView: NSView {
     self.snapshot.taskImmersion = snapshot.taskImmersion
     self.snapshot.taskSessionTileIDs = snapshot.taskSessionTileIDs
     self.snapshot.suspendsTaskInputFocus = snapshot.suspendsTaskInputFocus
+    self.snapshot.poppedOutTileIDs = snapshot.poppedOutTileIDs
     if immersionBoundaryChanged {
       cameraAnimation?.invalidate()
       cameraAnimation = nil
@@ -1097,9 +1106,13 @@ public final class InfiniteCanvasNSView: NSView {
     // rebuilding every host restyles every editor.
     if nodesChanged || selectionChanged || focusChanged || regionsChanged || maximizedChanged
       || overviewChanged || forceViewport || viewportChanged || immersionChanged || taskSessionsChanged
+      || poppedOutChanged
     {
       if taskSessionsChanged || immersionBoundaryChanged {
         refreshTaskTerminalChrome()
+      }
+      if poppedOutChanged {
+        refreshPoppedOutTerminals()
       }
       syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()
@@ -1733,6 +1746,17 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  /// Before `syncHostViews` re-applies the tiles: a tile going into its own
+  /// window must let go of the terminal first, and one coming back must know
+  /// it may take it again.
+  private func refreshPoppedOutTerminals() {
+    guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
+    factory.poppedOutTileIDs = snapshot.poppedOutTileIDs
+    for (id, host) in hostViews {
+      (host.contentView as? TerminalNodeView)?.setPoppedOut(snapshot.poppedOutTileIDs.contains(id))
+    }
+  }
+
   private func refreshTaskTerminalChrome() {
     guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
     factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
@@ -1743,6 +1767,16 @@ public final class InfiniteCanvasNSView: NSView {
         isImmersed: snapshot.taskImmersion?.sessionTileID == id
       )
     }
+  }
+
+  /// The tile's rect on screen, when its host view is visible in a window.
+  /// A pop-out window opens here, so the terminal seems to lift off the canvas.
+  public func screenFrame(ofNode id: CanvasNodeID) -> NSRect? {
+    guard let host = hostViews[id], let window = host.window else { return nil }
+    let inWindow = host.convert(host.bounds, to: nil)
+    let visible = inWindow.intersection(convert(bounds, to: nil))
+    guard !visible.isNull, visible.width > 0, visible.height > 0 else { return nil }
+    return window.convertToScreen(inWindow)
   }
 
   private func taskOwnerFrame(_ id: CanvasNodeID) -> CGRect? {
@@ -2594,6 +2628,7 @@ public final class InfiniteCanvasNSView: NSView {
       factory.selection = snapshot.selection
       factory.maximizedNodeID = snapshot.maximizedNodeID
       factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
+      factory.poppedOutTileIDs = snapshot.poppedOutTileIDs
       factory.taskImmersionNodeID = snapshot.taskImmersion?.sessionTileID
     }
 

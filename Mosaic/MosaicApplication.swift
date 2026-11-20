@@ -200,6 +200,15 @@ enum MosaicApplication {
     )
     toggleMaximize.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(toggleMaximize)
+    // The pop-out window answers this one itself (Return to Canvas), so it is
+    // sent down the responder chain rather than to a fixed target.
+    let popOut = NSMenuItem(
+      title: "Open in New Window",
+      action: #selector(MosaicRootViewController.mosaicTogglePopOut(_:)),
+      keyEquivalent: "n"
+    )
+    popOut.keyEquivalentModifierMask = [.option, .command]
+    viewMenu.addItem(popOut)
     viewMenu.addItem(.separator())
     let moveToOpenSpace = NSMenuItem(
       title: "Move to Open Space",

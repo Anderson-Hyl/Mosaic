@@ -104,7 +104,7 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **36** normal semantic tools (24 structure/presentation
+  /// Canonical count: **37** normal semantic tools (25 structure/presentation
   /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
   /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
   /// compiled in, are extra and must not be counted as part of that contract.
@@ -133,6 +133,7 @@ public final class MosaicAgentServer {
       moveTileTool(),
       deleteTileTool(),
       focusTileTool(),
+      popOutTileTool(),
       setTileShortcutTool(),
       setTileStatusTool(),
       // Presentation — what the user is looking at
@@ -375,6 +376,7 @@ public final class MosaicAgentServer {
                 let record = attention.record(for: node.id)
                 tile["status"] = .string((record?.status ?? .quiet).rawValue)
                 tile["status_note"] = record?.note.map(JSONValue.string) ?? .null
+                tile["popped_out"] = .bool(store.state.poppedOutTiles[node.id] != nil)
               }
               return .object(tile)
             }
@@ -980,7 +982,7 @@ public final class MosaicAgentServer {
         // are untouched; this only covers the MCP delete_tiles path.
         for node in containedNodes {
           switch node.kind {
-          case .terminal: terminalRuntime.close(node.id)
+          case .terminal, .agent: terminalRuntime.close(node.id)
           case .windowStream: windowRuntime.close(node.id)
           case .noise: noiseSessions.close(node.id)
           default: break
@@ -1415,7 +1417,7 @@ public final class MosaicAgentServer {
         throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
       }
       switch node.kind {
-      case .terminal: terminalRuntime.close(id)
+      case .terminal, .agent: terminalRuntime.close(id)
       case .windowStream: windowRuntime.close(id)
       case .noise: noiseSessions.close(id)
       default: break
@@ -1451,12 +1453,68 @@ public final class MosaicAgentServer {
       }
       // Read before sending: what the command will do is decided by the state
       // it arrives in.
-      let mode = store.state.canvas.isPresentingMaximize ? "maximized" : "camera"
+      let mode = store.state.poppedOutTiles[id] != nil
+        ? "window" : (store.state.canvas.isPresentingMaximize ? "maximized" : "camera")
       store.send(.agent(.focusTile(id: id)))
       return .object([
         "tile_id": .string(id.rawValue.uuidString),
         "mode": .string(mode),
         "frame": frameJSON(node.frame),
+      ])
+    }
+  }
+
+  private func popOutTileTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_pop_out_tile",
+      description: """
+        Show a running terminal or agent tile in its own window, outside the \
+        Mosaic window, or put it back on the canvas with popped_out false. \
+        The tile keeps its place on the canvas as a placeholder and the \
+        process keeps running. Runtime-only: after a relaunch every tile is \
+        on the canvas. Task owners cannot be popped out. The window is shown \
+        in front but does not take the keyboard, so the user's typing stays \
+        where it was. mosaic_present and mosaic_focus_tile on a popped-out \
+        tile raise its window.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a terminal or agent tile, from mosaic_read_canvas."),
+          "popped_out": booleanProperty("True (default) for its own window, false to return it."),
+          "always_on_top": booleanProperty(
+            "Keep the window above other apps' windows. Omit to leave it as it is."
+          ),
+        ],
+        required: ["tile_id"]
+      )
+    ) { @MainActor [store, terminalRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      let poppedOut = arguments["popped_out"]?.boolValue ?? true
+      let alwaysOnTop = arguments["always_on_top"]?.boolValue
+      // A window outlives a room switch, so returning one does not need its
+      // room loaded.
+      if store.state.poppedOutTiles[id] == nil {
+        guard let node = store.state.canvas.nodes[id: id] else {
+          throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+        }
+        if poppedOut {
+          guard node.kind == .terminal || node.kind == .agent else {
+            throw MCPToolFailure("Only terminal and agent tiles have their own window.")
+          }
+          guard AppFeature.canPopOut(id, state: store.state) else {
+            throw MCPToolFailure("This tile is a Task owner; its terminal is shown in the Task view.")
+          }
+          guard terminalRuntime.isRunning(id) else {
+            throw MCPToolFailure("The tile has no running session. Start it with mosaic_start_terminal first.")
+          }
+        }
+      }
+      store.send(.agent(.popOutTile(id: id, poppedOut: poppedOut, alwaysOnTop: alwaysOnTop)))
+      let entry = store.state.poppedOutTiles[id]
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "popped_out": .bool(entry != nil),
+        "always_on_top": .bool(entry?.isAlwaysOnTop ?? false),
       ])
     }
   }
@@ -1561,7 +1619,8 @@ public final class MosaicAgentServer {
       name: "mosaic_present",
       description: """
         Fill the window with one tile, or return to the canvas by passing \
-        neither. Fullscreen is a way of looking at a tile — no geometry \
+        neither. A tile in its own window (mosaic_pop_out_tile) has its \
+        window raised instead, reported as mode "window". Fullscreen is a way of looking at a tile — no geometry \
         changes, so returning is exact. workspace_id is compatibility only: \
         it focuses the hub the way mosaic_focus_workspace does, and does \
         not project a workspace fullscreen. Prefer mosaic_focus_workspace \
@@ -1588,9 +1647,10 @@ public final class MosaicAgentServer {
         guard store.state.canvas.nodes[id: id] != nil else {
           throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
         }
+        let inWindow = store.state.poppedOutTiles[id] != nil
         store.send(.agent(.present(.tile(id))))
         return .object([
-          "mode": .string("tile"),
+          "mode": .string(inWindow ? "window" : "tile"),
           "maximized_tile_id": store.state.canvas.maximizedNodeID
             .map { .string($0.rawValue.uuidString) } ?? .null,
           "maximized_workspace_id": .null,

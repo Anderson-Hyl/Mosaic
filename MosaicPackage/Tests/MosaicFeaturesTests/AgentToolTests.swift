@@ -327,6 +327,104 @@ struct AgentToolTests {
     }
   }
 
+  // MARK: - mosaic_pop_out_tile
+
+  @Test
+  func popOutTileOpensARunningTerminalInItsOwnWindowAndReturnsIt() async throws {
+    let harness = try await makeHarness()
+    let node = try #require(harness.store.canvas.nodes.first { $0.kind == .terminal })
+    let id = JSONValue.string(node.id.rawValue.uuidString)
+
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_pop_out_tile", ["tile_id": id])
+    }
+    #expect(harness.store.poppedOutTiles.isEmpty, "a tile with no running session stays")
+
+    harness.fakeTerminal.sessions[node.id] = .init()
+    let out = try await harness.call("mosaic_pop_out_tile", ["tile_id": id, "always_on_top": .bool(true)])
+    #expect(out["popped_out"]?.boolValue == true)
+    #expect(out["always_on_top"]?.boolValue == true)
+    #expect(harness.store.canvas.poppedOutTileIDs == [node.id])
+
+    let canvas = try await harness.call("mosaic_read_canvas")
+    let tile = try #require(
+      canvas["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == node.id.rawValue.uuidString }
+    )
+    #expect(tile["popped_out"]?.boolValue == true)
+
+    let back = try await harness.call("mosaic_pop_out_tile", ["tile_id": id, "popped_out": .bool(false)])
+    #expect(back["popped_out"]?.boolValue == false)
+    #expect(harness.store.poppedOutTiles.isEmpty)
+  }
+
+  @Test
+  func presentAndFocusOnAPoppedOutTileRaiseItsWindow() async throws {
+    let harness = try await makeHarness()
+    let node = try #require(harness.store.canvas.nodes.first { $0.kind == .terminal })
+    let id = JSONValue.string(node.id.rawValue.uuidString)
+    harness.fakeTerminal.sessions[node.id] = .init()
+    _ = try await harness.call("mosaic_pop_out_tile", ["tile_id": id])
+
+    let presented = try await harness.call("mosaic_present", ["tile_id": id])
+    #expect(presented["mode"]?.stringValue == "window")
+    #expect(harness.store.canvas.maximizedNodeID == nil)
+    #expect(harness.store.popOutFocusRequest?.tileID == node.id)
+
+    let focused = try await harness.call("mosaic_focus_tile", ["tile_id": id])
+    #expect(focused["mode"]?.stringValue == "window")
+
+    // Already out: only the level changes.
+    let pinned = try await harness.call("mosaic_pop_out_tile", ["tile_id": id, "always_on_top": .bool(true)])
+    #expect(pinned["popped_out"]?.boolValue == true)
+    #expect(pinned["always_on_top"]?.boolValue == true)
+  }
+
+  @Test
+  func popOutTileRejectsATaskOwner() async throws {
+    let harness = try await makeHarness()
+    let node = try #require(harness.store.canvas.nodes.first { $0.kind == .terminal })
+    harness.fakeTerminal.sessions[node.id] = .init()
+    harness.store.send(.tasksLoaded([
+      MosaicTask(title: "T", goal: "G", sourceTileID: node.id, sessionTileID: node.id)
+    ]))
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_pop_out_tile", ["tile_id": .string(node.id.rawValue.uuidString)]
+      )
+    }
+    #expect(harness.store.poppedOutTiles.isEmpty)
+  }
+
+  @Test
+  func deletingAnAgentTileClosesItsSession() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile", ["kind": "agent", "agent": "codex", "title": "Agent"]
+    )
+    let raw = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: raw)))
+    harness.fakeTerminal.sessions[id] = .init()
+    _ = try await harness.call("mosaic_delete_tile", ["tile_id": .string(raw)])
+    #expect(harness.fakeTerminal.closed.contains(id))
+  }
+
+  @Test
+  func popOutTileRejectsATileWithoutATerminal() async throws {
+    let harness = try await makeHarness()
+    let note = try #require(harness.store.canvas.nodes.first { $0.kind == .note })
+    harness.fakeTerminal.sessions[note.id] = .init()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_pop_out_tile", ["tile_id": .string(note.id.rawValue.uuidString)]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_pop_out_tile", ["tile_id": .string(UUID().uuidString)]
+      )
+    }
+  }
+
   // MARK: - mosaic_set_tile_status
 
   @Test
