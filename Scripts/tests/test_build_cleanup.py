@@ -164,6 +164,29 @@ class ReleasePruneTests(unittest.TestCase):
         self.assertTrue((self.repo.root / "README.md").is_file())
         self.assertEqual(git(self.repo.root, "status", "--porcelain"), "")
 
+    def test_default_keeps_no_snapshot_once_everything_is_archived(self):
+        directories = [self.repo.snapshot(index) for index in range(1, 4)]
+        cleanup.prune_releases(self.repo.root, apply=True, executables=[])
+        self.assertEqual(list((self.repo.root / ".build/Releases").iterdir()), [])
+        self.assertEqual(len(self.repo.worktrees()), 1)  # main only
+        for index in range(1, 4):
+            archived = self.repo.root / f".release-archive/Mosaic-1.{index}.0-{index}-{self.repo.commit[:12]}"
+            self.assertTrue((archived / f"Mosaic-1.{index}.0-{index}.dmg").is_file())
+        self.assertTrue((self.repo.root / "README.md").is_file())
+        self.assertEqual(git(self.repo.root, "status", "--porcelain"), "")
+        self.assertTrue(all(not d.exists() for d in directories))
+
+    def test_default_keeps_a_failed_run_after_the_last_release_for_a_retry(self):
+        old_failure = self.repo.snapshot(1, published=False, built=False)
+        self.repo.snapshot(2)
+        retry = self.repo.snapshot(3, published=False, built=False)
+        cleanup.prune_releases(self.repo.root, apply=True, executables=[])
+        remaining = [path.name for path in (self.repo.root / ".build/Releases").iterdir()]
+        self.assertEqual(remaining, [retry.name])
+        self.assertFalse(old_failure.exists())
+        for cache in cleanup.SNAPSHOT_CACHES:
+            self.assertTrue((retry / "source/.build" / cache).is_dir(), cache)
+
     def test_failed_snapshot_in_window_keeps_everything_for_a_retry(self):
         self.repo.snapshot(1)
         failed = self.repo.snapshot(2, published=False, built=False)

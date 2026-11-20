@@ -38,7 +38,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 
-DEFAULT_KEEP_SNAPSHOTS = 3
+# A release is rebuilt from its commit when needed; the archive keeps what
+# shipped. A failed run's snapshot is not touched until a later run succeeds.
+DEFAULT_KEEP_SNAPSHOTS = 0
 DEFAULT_KEEP_LOGS = 20
 SNAPSHOT_NAME = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}-[0-9a-f]{6}$")
 # Build caches inside a release snapshot. Not needed once the run succeeded:
@@ -288,7 +290,7 @@ def prune_releases(root, keep=DEFAULT_KEEP_SNAPSHOTS, apply=False, executables=N
     plan = plan or Plan()
     executables = running_executables() if executables is None else executables
     found = snapshots(root)
-    keep = max(1, keep)
+    keep = max(0, keep)
     unarchived = set()
     for snapshot in found:
         if not snapshot.published:
@@ -302,7 +304,16 @@ def prune_releases(root, keep=DEFAULT_KEEP_SNAPSHOTS, apply=False, executables=N
             continue
         if not (target / snapshot.manifest["file"]).is_file():
             plan.add(f"archive {snapshot.directory.name} -> {target}")
-    old, recent = found[:-keep], found[-keep:]
+    # found[:-0] would be empty, so keep == 0 is spelled out.
+    old, recent = (found[:-keep], found[-keep:]) if keep > 0 else (found, [])
+    # A failed run after the last published one is what a retry starts from;
+    # with nothing else kept, it stays until a later run is published.
+    last_published = max((index for index, item in enumerate(found) if item.published), default=-1)
+    retry = {item.directory.name for index, item in enumerate(found)
+             if index > last_published and not item.published}
+    if keep == 0:
+        recent = [item for item in found if item.directory.name in retry]
+        old = [item for item in found if item.directory.name not in retry]
     for snapshot in old:
         # A published release is removed only once its files are archived.
         if snapshot.directory.name in unarchived:

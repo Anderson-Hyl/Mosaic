@@ -149,7 +149,8 @@ grew past 50 GB.
   reuses `MosaicPackage/.build`. Never pass `--scratch-path` / `--build-path`:
   each is a new multi-GB copy, and the script refuses them.
 - `Scripts/release` archives published files to `.release-archive/` and keeps
-  the newest 3 snapshots under `.build/Releases/` after a successful run.
+  removes the snapshots under `.build/Releases/` after a successful run (a
+  release is rebuilt from its commit when needed).
 - `Scripts/build-cleanup report` / `prune` show what is there and what would
   go; only `prune --apply` deletes. Never `rm -rf` inside `.build` by hand,
   and never delete `.release-archive/`.
