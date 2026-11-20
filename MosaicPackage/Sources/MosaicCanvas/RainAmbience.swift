@@ -95,6 +95,15 @@ public final class RainAmbiencePlayer: RainAmbienceControlling {
     }
   }
 
+  /// Built outside the main actor: CoreAudio calls the render block on its
+  /// own real-time thread, and a block formed in a `@MainActor` method
+  /// inherits that isolation — Swift 6 then traps on the first buffer.
+  private nonisolated static func makeSourceNode(_ render: RenderSource) -> AVAudioSourceNode {
+    AVAudioSourceNode { _, _, frameCount, audioBufferList in
+      render.fill(frameCount: frameCount, audioBufferList: audioBufferList)
+    }
+  }
+
   private func startEngine() {
     guard engine == nil else { return }
     let engine = AVAudioEngine()
@@ -109,9 +118,7 @@ public final class RainAmbiencePlayer: RainAmbienceControlling {
     else { return }
     let render = RenderSource(kind: kind, sampleRate: sampleRate, seed: 21)
     renderSource = render
-    let source = AVAudioSourceNode { _, _, frameCount, audioBufferList in
-      render.fill(frameCount: frameCount, audioBufferList: audioBufferList)
-    }
+    let source = Self.makeSourceNode(render)
     engine.attach(source)
     engine.connect(source, to: engine.mainMixerNode, format: format)
     engine.mainMixerNode.outputVolume = 0.55
