@@ -1,35 +1,83 @@
 #!/bin/zsh -f
-cd ${0:A:h:h} || exit 1
+# Regenerate the Xcode project, build the Debug app, and open it.
+# With no arguments this loops until ctrl-c, which is the desk workflow.
+# Scripts/verify calls --once --no-launch so the same build runs without a keypress.
 path+=(/opt/homebrew/bin /usr/local/bin)
-derived=.build/DerivedData
-app=$derived/Build/Products/Debug/Mosaic.app
 
-while true; do
-  tput clear 2>/dev/null || printf '\e[2J\e[H'
+once=0
+launch=1
+for arg in "$@"; do
+  case $arg in
+    --once) once=1 ;;
+    --no-launch) launch=0 ;;
+    -h|--help)
+      print "usage: Scripts/run [--once] [--no-launch]"
+      print "  default      xcodegen, Debug xcodebuild, open Mosaic.app, then wait for Return"
+      print "  --once       do that a single time and exit"
+      print "  --no-launch  with --once, build and do not open the app"
+      print "Set MOSAIC_ROOT to build a checkout other than this script's repo."
+      exit 0
+      ;;
+    *)
+      print "unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+if (( launch == 0 && once == 0 )); then
+  print "--no-launch is only valid with --once" >&2
+  exit 2
+fi
+
+cd ${MOSAIC_ROOT:-${0:A:h:h}} || exit 1
+# shellcheck disable=SC1091
+source ${0:A:h}/debug-product.sh
+
+build_once() {
+  # Package.swift excludes this directory. A fresh worktree does not have it
+  # (the PNGs are gitignored), and SwiftPM then warns "Invalid Exclude".
+  mkdir -p MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__
   print "== xcodegen =="
   if ! xcodegen generate; then
     print
-    print -n '[run] generate failed  return: retry  ctrl-c: quit '
-    read || exit 0
-    continue
+    print "[run] generate failed"
+    return 1
   fi
 
   print
   print "== xcodebuild =="
-  if xcodebuild \
+  if ! xcodebuild \
     -project Mosaic.xcodeproj \
     -scheme Mosaic \
     -configuration Debug \
-    -derivedDataPath $derived \
+    -derivedDataPath "$mosaic_derived" \
     build
   then
     print
-    print "== launch =="
-    open "$app"
-    print "opened $app"
-  else
-    print
     print "[run] build failed"
+    return 1
+  fi
+
+  if (( launch )); then
+    print
+    print "== launch =="
+    if ! open "$mosaic_debug_app"; then
+      print "[run] open failed"
+      return 1
+    fi
+    print "opened $mosaic_debug_app"
+  fi
+}
+
+if (( once )); then
+  build_once
+  exit $?
+fi
+
+while true; do
+  tput clear 2>/dev/null || printf '\e[2J\e[H'
+  if build_once; then
+    :
   fi
 
   print

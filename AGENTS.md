@@ -6,6 +6,36 @@ Build a native macOS spatial development workspace inspired by Campus, using
 AppKit + SwiftUI. Treat the project as local-first and make structured data-layer
 operations available to agents instead of attempting to mirror every UI action.
 
+## Verifying a change
+
+User-facing behavior is mapped in `Documentation/FeatureMap/`: what it does,
+where it lives, how a person reaches it, and how to prove it. The Mac handoff
+command is `Scripts/verify` (`Documentation/AgentVerification.md`).
+
+When a change needs a person to look at the app, put this section in the pull
+request body. `Scripts/verify` copies it into the receipt:
+
+```markdown
+## Manual checks
+
+- [ ] What to confirm on a Mac
+```
+
+A person on a Mac runs `Scripts/verify` with no argument (the commit checked
+out here), a branch name, or a pull-request number when `gh` is available.
+Pass `--pr-evidence` to post the summary and screenshots on the pull request.
+It builds and tests in a separate git worktree and writes
+`.verify/<branch>/<timestamp>/receipt.md`.
+
+Every feature pull request's verify run must produce screenshot evidence of
+the implemented behavior: a launch baseline, and a `screencapture` of each
+screen the diff touches that the mosaic CLI can drive. Those PNGs are embedded
+in the receipt. A run that built the app and did not capture them does not
+pass. Linux cannot run it. Do not report that receipt as passed unless it was
+actually produced on a Mac and contains those screenshots. Do not rewrite
+`Scripts/run`, `Scripts/launch`, or `Scripts/test-watch` for ordinary feature
+work; verify already calls their one-shot flags.
+
 ## Before making changes
 
 Read these documents in order:
