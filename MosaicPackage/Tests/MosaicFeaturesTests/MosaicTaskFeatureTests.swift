@@ -444,6 +444,104 @@ struct MosaicTaskFeatureTests {
   }
 
   @Test
+  func explanationOpensAnOrdinaryWebTileBesideTheSession() async throws {
+    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let workspaceID = UUID()
+    var session = owner()
+    session.workspaceID = workspaceID
+    let task = MosaicTask(title: "Fix", goal: "Keep context", sourceTileID: session.id, sessionTileID: session.id)
+    let viewport = CanvasViewport(center: CanvasPoint(x: 55, y: 88), zoom: 0.6)
+    let workspace = CanvasWorkspace(id: workspaceID, name: "Project")
+    let store = Store(initialState: AppFeature.State(
+      phase: .ready,
+      canvas: CanvasFeature.State(
+        nodes: IdentifiedArray(uniqueElements: [session]), workspaceDomains: [workspace],
+        viewport: viewport, selection: [session.id], focusedNodeID: session.id
+      ), roomID: snapshot.roomID, tasks: [task]
+    )) { AppFeature() }
+    let id = CanvasNodeID()
+    let url = "http://127.0.0.1:9/charts/00000000-0000-0000-0000-000000000001"
+    await store.send(.explanationOpened(id: id, taskID: task.id, url: url, title: "Explain · Wake")).finish()
+    let page = try #require(store.canvas.nodes[id: id])
+    #expect(page.kind == .web)
+    #expect(page.taskReview == nil)
+    #expect(page.content == url)
+    #expect(page.title == "Explain · Wake")
+    #expect(page.workspaceID == workspaceID)
+    #expect(!page.frame.intersects(session.frame))
+    #expect(store.canvas.viewport == viewport)
+    #expect(store.canvas.selection == [session.id])
+    #expect(store.canvas.focusedNodeID == session.id)
+    #expect(store.undoStack.isEmpty)
+    #expect(store.taskError == nil)
+    let loaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(loaded.nodes.first { $0.id == id }?.content == url)
+    #expect(loaded.nodes.first { $0.id == id }?.taskReview == nil)
+  }
+
+  @Test
+  func missingOwnerDoesNotOpenExplanation() async throws {
+    let session = owner()
+    let source = CanvasNode(kind: .terminal, title: "Entry", frame: session.frame)
+    let task = MosaicTask(title: "Fix", goal: "Keep context", sourceTileID: source.id, sessionTileID: session.id)
+    let store = Store(initialState: AppFeature.State(
+      phase: .ready, canvas: CanvasFeature.State(nodes: [source]), roomID: UUID(), tasks: [task]
+    )) { AppFeature() }
+    let id = CanvasNodeID()
+    await store.send(.explanationOpened(
+      id: id, taskID: task.id, url: "http://127.0.0.1:9/charts/abc", title: "Explain · Wake"
+    )).finish()
+    #expect(store.canvas.nodes[id: id] == nil)
+    #expect(store.tasks == [task])
+    #expect(store.taskError != nil)
+  }
+
+  @Test
+  func explanationRejectsAFileURL() async throws {
+    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let session = owner()
+    let task = MosaicTask(title: "Fix", goal: "Keep context", sourceTileID: session.id, sessionTileID: session.id)
+    let store = Store(initialState: AppFeature.State(
+      phase: .ready, canvas: CanvasFeature.State(nodes: [session]), roomID: snapshot.roomID, tasks: [task]
+    )) { AppFeature() }
+    let id = CanvasNodeID()
+    await store.send(.explanationOpened(
+      id: id, taskID: task.id, url: "file:///tmp/chart.html", title: "Explain · Wake"
+    )).finish()
+    #expect(store.canvas.nodes[id: id] == nil)
+    #expect(store.taskError != nil)
+  }
+
+  @Test
+  func insertExplanationPersistsIntoABackgroundRoom() async throws {
+    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    var session = owner()
+    var configuration = try #require(session.agentConfiguration)
+    configuration.tool = .pi
+    configuration.requiresExplicitResume = true
+    configuration.sessionFile = nil
+    session.content = configuration.contentValue
+    let task = MosaicTask(title: "Fix", goal: "Keep context", sourceTileID: session.id, sessionTileID: session.id)
+    try await TaskStore.createPi(task, roomID: snapshot.roomID, owner: session)
+    let context = try await TaskStore.reviewContext(taskID: task.id)
+    let frame = try #require(TaskReviewPlacement.frame(
+      nextTo: context.owner.frame, avoiding: context.nodes.map(\.frame)
+    ))
+    let id = CanvasNodeID()
+    let url = "http://127.0.0.1:9/charts/00000000-0000-0000-0000-000000000002"
+    let page = CanvasNode(
+      id: id, kind: .web, title: "Explain · Wake", frame: frame,
+      content: url, workspaceID: context.owner.workspaceID
+    )
+    try await TaskStore.insertExplanation(page, task: task, expectedOwner: context.owner)
+    let loaded = try await RoomStore.loadOrCreateActiveRoom()
+    let saved = try #require(loaded.nodes.first { $0.id == id })
+    #expect(saved.kind == .web)
+    #expect(saved.content == url)
+    #expect(saved.taskReview == nil)
+  }
+
+  @Test
   func missingOwnerDoesNotCreateOrRetargetReview() async throws {
     let session = owner()
     let source = CanvasNode(kind: .terminal, title: "Entry", frame: session.frame)

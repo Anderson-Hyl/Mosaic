@@ -41,6 +41,7 @@ public final class MosaicAgentServer {
   public var performCanvasUndoRedo: ((AppFeature.Action) -> Void)?
   public var closeRoomSessions: (@MainActor (UUID) async -> Void)?
   public var prepareTaskReview: ((UUID, String?) async throws -> TaskReviewRouter.PreparedReview)?
+  public var openExplanation: ((UUID, String, String) async throws -> (tileID: CanvasNodeID, url: String))?
   public var confirmTaskSession: ((UUID, String, UUID, String, String, Bool) async throws -> Void)?
   public var startPiTask: ((CanvasNodeID, String, String, String) async throws -> UUID)?
   public var reconnectPiTask: ((UUID) throws -> Void)?
@@ -104,9 +105,7 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **37** normal semantic tools (25 structure/presentation
-  /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
-  /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
+  /// Canonical count: **47** normal semantic tools. DEBUG-only demo hooks, when
   /// compiled in, are extra and must not be counted as part of that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
@@ -159,6 +158,7 @@ public final class MosaicAgentServer {
       reconnectPiTaskTool(),
       confirmTaskSessionTool(),
       prepareTaskReviewTool(),
+      openExplanationTool(),
       openTaskReviewTool(),
       taskReviewDeliveredTool(),
       bindCodexTaskTool(),
@@ -1926,6 +1926,38 @@ public final class MosaicAgentServer {
         "review_id": .string(launch.id.uuidString),
         "environment": .object(launch.environment.mapValues(JSONValue.string)),
       ])
+    }
+  }
+
+  private func openExplanationTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_open_explanation",
+      description: "Freeze git diff HEAD for a Mosaic Task and open an inferred flowchart beside its session. Requires the launch capability. Returns when the page is open. The chart JSON cites paths and line ranges; Mosaic reads those lines itself.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."),
+        "session_capability": stringProperty("Runtime grant held by the connected Task session."),
+        "chart": stringProperty("Flowchart JSON: title, summary, and views of steps."),
+      ], required: ["task_id", "session_capability", "chart"])
+    ) { @MainActor [weak self] arguments in
+      guard let self, let open = self.openExplanation else {
+        throw MCPToolFailure("Explanation pages are unavailable.")
+      }
+      guard let capability = arguments["session_capability"]?.stringValue, !capability.isEmpty,
+        let chart = arguments["chart"]?.stringValue, !chart.isEmpty
+      else { throw MCPToolFailure("A flowchart and the Task session grant are required.") }
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      do {
+        let opened = try await open(taskID, capability, chart)
+        return .object([
+          "tile_id": .string(opened.tileID.rawValue.uuidString),
+          "url": .string(opened.url),
+        ])
+      } catch let failure as MCPToolFailure {
+        throw failure
+      } catch {
+        throw MCPToolFailure(
+          (error as? LocalizedError)?.errorDescription ?? "The explanation page could not be opened.")
+      }
     }
   }
 

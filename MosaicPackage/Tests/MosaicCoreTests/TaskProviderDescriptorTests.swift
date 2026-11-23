@@ -18,6 +18,7 @@ struct TaskProviderDescriptorTests {
       TaskProviderDescriptor.claude.words(recovering: true, values: values, quote: quote) == [
         "'hi'", "--resume", "abc", "--mcp-config", "'/tmp/x.json'", "--allowedTools",
         "'mcp__mosaic__mosaic_task_bind'", "'mcp__mosaic__mosaic_submit_plan'",
+        "'mcp__mosaic__mosaic_submit_explanation'",
       ])
     #expect(TaskProviderDescriptor.claude.launchEnvironmentPairs.map { $0.0 + "=" + $0.1 } == ["MCP_TOOL_TIMEOUT=86400000"])
   }

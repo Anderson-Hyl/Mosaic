@@ -22,6 +22,7 @@ import { callMosaic } from "./native-client.mjs";
 import { createForkHub, loopbackOrigin, runPullBridge } from "../PiTask/session-bridge.mjs";
 
 export const MAX_PLAN_BYTES = 2 * 1024 * 1024;
+export const MAX_CHART_BYTES = 256 * 1024;
 const LAUNCH_ENV = "MOSAIC_TASK_LAUNCH_FILE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -39,6 +40,22 @@ const toolsFor = (label) => [
       type: "object",
       properties: { markdown: { type: "string", description: "The complete Markdown to review." } },
       required: ["markdown"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "mosaic_submit_explanation",
+    description: "Freeze git diff HEAD and open an inferred flowchart beside this Task. Returns when the page is open. Do not send HTML.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chart: {
+          type: "object",
+          description: "Flowchart: title, summary, and one or two views of steps. Each step has text, tone (changed, unchanged, or inferred), and source refs {path, startLine, endLine}.",
+          additionalProperties: true,
+        },
+      },
+      required: ["chart"],
       additionalProperties: false,
     },
   },
@@ -205,6 +222,26 @@ export function createBridge(launch, deps = {}) {
     }
   }
 
+  async function submitExplanation(args, meta) {
+    if (!sessionID) {
+      if (!launch.sessionID) throw new Error("Call mosaic_task_bind first.");
+      await bind(meta);
+    } else if (!grok && !kiro && meta?.threadId?.toLowerCase?.() !== sessionID) {
+      throw new Error(`This call does not belong to the bound ${label} session.`);
+    }
+    const chart = args?.chart;
+    if (!chart || typeof chart !== "object" || Array.isArray(chart)) {
+      throw new Error("chart must be a flowchart object.");
+    }
+    const encoded = JSON.stringify(chart);
+    if (Buffer.byteLength(encoded) > MAX_CHART_BYTES) throw new Error("The flowchart is larger than 256 KB.");
+    const reply = await nativeCall(launch.socketPath, "mosaic_open_explanation", {
+      task_id: launch.taskID, session_capability: launch.capability, chart: encoded,
+    });
+    if (typeof reply?.url !== "string" || !reply.url) throw new Error("Mosaic did not open an explanation page.");
+    return text(`Opened an explanation page beside this task: ${reply.url}. It is an inference from the diff frozen at this call, not a runtime trace.`);
+  }
+
   function runPlannotator(markdown, returned, requestID, round) {
     const env = reviewEnvironment(environment, returned);
     // Providers whose descriptor declares a forked copy let the reviewer ask
@@ -275,6 +312,12 @@ export function createBridge(launch, deps = {}) {
       }
       if (params?.name === "mosaic_submit_plan") {
         const call = submitPlan(params.arguments, meta, requestID);
+        const settled = call.catch(() => {});
+        inflight.add(settled);
+        try { return await call; } finally { inflight.delete(settled); }
+      }
+      if (params?.name === "mosaic_submit_explanation") {
+        const call = submitExplanation(params.arguments, meta);
         const settled = call.catch(() => {});
         inflight.add(settled);
         try { return await call; } finally { inflight.delete(settled); }

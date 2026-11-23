@@ -112,6 +112,9 @@ async function fixture(t, { recovery = false, confirmed = true, holdSubmissionAt
       if (deliveryError) throw new Error(deliveryError);
       return { confirmed: deliveryConfirmed };
     }
+    if (name === "mosaic_open_explanation") {
+      return { tile_id: "tile-explain", url: "http://127.0.0.1:9/charts/abc" };
+    }
     throw new Error("Unexpected native tool");
   };
   const spawn = (command, args, options) => {
@@ -569,4 +572,26 @@ test("pull bridge deduplicates Ask commands and transport close does not cancel 
   assert.deepEqual(posted, [{ type: "started", askId: "q" }]);
   assert.throws(() => loopbackOrigin("https://example.com"), /loopback/);
   assert.throws(() => loopbackOrigin("http://127.0.0.1:1234/other"), /loopback/);
+});
+
+test("pi submit explanation ensures durable binding and opens the frozen page", async (t) => {
+  const { pi, directory, sessionFile, nativeCalls } = await fixture(t);
+  const header = `${JSON.stringify({ type: "session", id: ID, cwd: directory })}\n`;
+  await writeFile(sessionFile, header + `${JSON.stringify({ type: "message", message: { role: "user", content: "Explain" } })}\n`);
+  const tool = pi.tools.get("mosaic_submit_explanation");
+  assert.ok(tool);
+  const result = await tool.execute("call-1", {
+    chart: { title: "Wake", summary: "The scan joins the walk.", views: [] },
+  });
+  const durableCall = nativeCalls.find((call) => call.name === "mosaic_task_session_ready" && call.args.durable === true);
+  const openCall = nativeCalls.find((call) => call.name === "mosaic_open_explanation");
+  assert.ok(durableCall);
+  assert.ok(openCall);
+  assert.equal(openCall.args.task_id, "task-1");
+  assert.equal(openCall.args.session_capability, "session-secret");
+  assert.equal(JSON.parse(openCall.args.chart).title, "Wake");
+  assert.match(result.content[0].text, /http:\/\/127\.0\.0\.1:9\/charts\/abc/);
+  assert.match(result.content[0].text, /not a runtime trace/);
+  assert.equal(result.details.tileID, "tile-explain");
+  assert.equal(nativeCalls.some((call) => call.name === "mosaic_prepare_task_review"), false);
 });

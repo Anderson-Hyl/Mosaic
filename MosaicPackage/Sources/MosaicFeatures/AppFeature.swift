@@ -828,6 +828,7 @@ public struct AppFeature {
     /// just created and put the owner back to `restored`.
     case taskContinueRolledBack(MosaicTask, restored: CanvasNode)
     case taskReviewReceived(id: CanvasNodeID, taskID: UUID)
+    case explanationOpened(id: CanvasNodeID, taskID: UUID, url: String, title: String)
     case roomLoadFailed
     case soundtrackLoaded(RoomSoundtrack?)
     case outlineLoaded([RoomOutline])
@@ -3560,6 +3561,26 @@ public struct AppFeature {
         state.canvas.nodes.append(CanvasNode(
           id: id, kind: .web, title: "Review · " + task.title, frame: frame,
           workspaceID: owner.workspaceID, taskReview: TaskReviewBinding(taskID: taskID)
+        ))
+        state.taskError = nil
+        return persistCanvasEffect(state: state)
+
+      case let .explanationOpened(id, taskID, url, title):
+        guard state.roomID != nil, state.canvas.nodes[id: id] == nil,
+          let task = state.tasks.first(where: { $0.id == taskID }),
+          let owner = state.canvas.nodes[id: task.sessionTileID],
+          (try? TaskSessionBinding.configuration(for: owner)) != nil,
+          WebAddress(url) != nil,
+          let frame = TaskReviewPlacement.frame(
+            nextTo: owner.frame, avoiding: state.canvas.nodes.map(\.frame)
+          )
+        else {
+          state.taskError = "The task session is not on this canvas, or no space is available for the explanation."
+          return .none
+        }
+        state.canvas.nodes.append(CanvasNode(
+          id: id, kind: .web, title: title, frame: frame,
+          content: url, workspaceID: owner.workspaceID
         ))
         state.taskError = nil
         return persistCanvasEffect(state: state)

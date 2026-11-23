@@ -520,3 +520,44 @@ test("a Codex review bridges the fork with the thread id adopted at bind", async
     await reply;
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("submit explanation asks Mosaic to open the frozen page and does not start a review", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "codex-bridge-explain-"));
+  const calls = [];
+  const launch = {
+    taskID: "00000000-0000-0000-0000-000000000001", capability: "session-cap", socketPath: "/tmp/none.sock",
+    workingDirectory: directory, planDirectory: join(directory, "plans"), plannotator: "/bin/plannotator",
+    sessionID: THREAD,
+  };
+  const bridge = createBridge(launch, {
+    env: {},
+    callMosaic: async (_socket, name, args) => {
+      calls.push({ name, args });
+      if (name === "mosaic_provider_task_bind") return { confirmed: true, session_file: "/tmp/rollout.jsonl" };
+      if (name === "mosaic_open_explanation") return { tile_id: "tile", url: "http://127.0.0.1:9/charts/abc" };
+      return { confirmed: true };
+    },
+  });
+  try {
+    const listed = await bridge.handle({ id: 1, method: "tools/list" });
+    assert.ok(listed.result.tools.some((tool) => tool.name === "mosaic_submit_explanation"));
+    const reply = await bridge.handle({
+      id: 2, method: "tools/call",
+      params: {
+        name: "mosaic_submit_explanation",
+        arguments: { chart: { title: "Wake", summary: "The scan joins the old walk.", views: [] } },
+        _meta: { threadId: THREAD },
+      },
+    });
+    const opened = calls.find((call) => call.name === "mosaic_open_explanation");
+    assert.equal(opened.args.task_id, launch.taskID);
+    assert.equal(opened.args.session_capability, "session-cap");
+    assert.equal(JSON.parse(opened.args.chart).title, "Wake");
+    assert.equal(calls.some((call) => call.name === "mosaic_prepare_task_review"), false);
+    assert.match(reply.result.content[0].text, /Opened an explanation page beside this task: http:\/\/127\.0\.0\.1:9\/charts\/abc/);
+    assert.match(reply.result.content[0].text, /not a runtime trace/);
+    assert.equal(reply.result.isError, false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

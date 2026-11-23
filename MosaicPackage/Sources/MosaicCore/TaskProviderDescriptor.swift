@@ -146,10 +146,17 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
   /// Task's wording) sent agents off exploring on their own there.
   public static let continueGuidance = "If this conversation has an unfinished request from the user, continue it. Otherwise do not explore, read files or start any work: reply in one short sentence that the Task is connected, then wait for the user's next message."
   public static let submitPlanTool = "mosaic_submit_plan"
+  public static let submitExplanationTool = "mosaic_submit_explanation"
+
+  public static func explainGuidance(tool name: String) -> String {
+    "When a round of code changes is in the working tree, you may call \(name) with flowchart JSON (title, summary, views of steps). Each step has text, tone changed or unchanged or inferred, and source refs of path, startLine and endLine. Mosaic freezes git diff HEAD, checks those lines against the files, and opens a page beside this Task. Do not send HTML. The call returns when the page is open."
+  }
 
   public func toolName(_ name: String) -> String { toolNamePrefix + name }
   /// The tools Mosaic pre-allows, where the agent has an allow list.
-  public var allowedTools: [String] { [toolName(Self.bindTool), toolName(Self.submitPlanTool)] }
+  public var allowedTools: [String] {
+    [toolName(Self.bindTool), toolName(Self.submitPlanTool), toolName(Self.submitExplanationTool)]
+  }
 
   public struct Values: Sendable {
     public var sessionID: String?

@@ -12,7 +12,7 @@ export const RESULT_MESSAGE_TYPE = "mosaic-task-review";
 const INITIAL_GOAL_INSTRUCTION = "Treat the Task title and goal as a discussion starting point. Creating a Task does not by itself authorize repository exploration or changes. If the intent is vague, start conversationally and clarify it before exploring the repository. Follow explicit, concrete requests to explore or act in the normal conversation; do not add fixed stages or a permission wizard. When Markdown review would help, including an implementation plan, explanation, exercise, or learning notes, use the Plannotator review tool; it remains available after each review.";
 const LAUNCH_ENV = "MOSAIC_TASK_LAUNCH_FILE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PLAN_INSTRUCTION = "Mosaic Task: discuss first. Do not change implementation code until a Mosaic Task review message explicitly approves an exact Markdown snapshot. When Markdown is ready, write it to a file inside this working directory and call mosaic_submit_plan with that file. That tool opens the text in Plannotator as a nonblocking review: end your turn and wait. It remains available after every review. The reviewed Markdown may be an implementation plan, an explanation, exercises, or learning notes. Reviewer questions and corrections continue this same conversation; revise and resubmit when needed. An approval applies only to its reviewed text and SHA-256, never to later file edits, and by itself does not authorize implementation unless that text is the agreed implementation plan.";
+const PLAN_INSTRUCTION = "Mosaic Task: discuss first. Do not change implementation code until a Mosaic Task review message explicitly approves an exact Markdown snapshot. When Markdown is ready, write it to a file inside this working directory and call mosaic_submit_plan with that file. That tool opens the text in Plannotator as a nonblocking review: end your turn and wait. It remains available after every review. The reviewed Markdown may be an implementation plan, an explanation, exercises, or learning notes. Reviewer questions and corrections continue this same conversation; revise and resubmit when needed. An approval applies only to its reviewed text and SHA-256, never to later file edits, and by itself does not authorize implementation unless that text is the agreed implementation plan. When a round of code changes is in the working tree, you may call mosaic_submit_explanation with flowchart JSON (title, summary, views of steps). Each step has text, tone changed or unchanged or inferred, and source refs of path, startLine and endLine. Mosaic freezes git diff HEAD, checks those lines against the files, and opens a page beside this Task. Do not send HTML. The call returns when the page is open.";
 const inside = (directory, path) => {
   const suffix = relative(directory, path);
   return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
@@ -428,6 +428,36 @@ export function registerPiTask(pi, deps = {}) {
       } finally {
         signal?.removeEventListener("abort", cancelSubmission);
       }
+    },
+  });
+  pi.registerTool({
+    name: "mosaic_submit_explanation", label: "Explain changes",
+    description: "Freeze git diff HEAD and open an inferred flowchart beside this Task. Returns when the page is open. Do not send HTML.",
+    promptSnippet: "Open an inferred flowchart beside this Task",
+    parameters: {
+      type: "object",
+      properties: { chart: { type: "object", description: "Flowchart JSON: title, summary, and views of steps with text, tone, and source refs." } },
+      required: ["chart"],
+      additionalProperties: false,
+    },
+    async execute(_id, params) {
+      requireAlive();
+      if (!binding) throw new Error("This Task is not bound to Mosaic.");
+      await ensureDurable();
+      requireAlive();
+      const chart = params?.chart;
+      if (!chart || typeof chart !== "object" || Array.isArray(chart)) throw new Error("chart must be a flowchart object.");
+      const encoded = JSON.stringify(chart);
+      if (Buffer.byteLength(encoded) > 256 * 1024) throw new Error("The flowchart is larger than 256 KB.");
+      const reply = await nativeCall(binding.socketPath, "mosaic_open_explanation", {
+        task_id: binding.taskID, session_capability: binding.capability, chart: encoded,
+      });
+      requireAlive();
+      if (typeof reply?.url !== "string" || !reply.url) throw new Error("Mosaic did not open an explanation page.");
+      return {
+        content: [{ type: "text", text: `Opened an explanation page beside this task: ${reply.url}. It is an inference from the diff frozen at this call, not a runtime trace.` }],
+        details: { url: reply.url, tileID: reply.tile_id },
+      };
     },
   });
   return { stop, isAlive, ensureDurable };

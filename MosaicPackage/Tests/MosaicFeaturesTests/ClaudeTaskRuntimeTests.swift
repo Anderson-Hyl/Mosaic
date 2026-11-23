@@ -94,7 +94,7 @@ struct ClaudeTaskRuntimeTests {
     #expect(script.contains("--session-id " + id))
     #expect(!script.contains("--resume"))
     #expect(script.contains("--mcp-config"))
-    #expect(script.contains("--allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan'"))
+    #expect(script.contains("--allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan' 'mcp__mosaic__mosaic_submit_explanation'"))
     #expect(script.contains("MCP_TOOL_TIMEOUT=86400000"))
     #expect(!script.contains("dangerously"))
     // The prompt precedes the variadic options so they cannot swallow it.

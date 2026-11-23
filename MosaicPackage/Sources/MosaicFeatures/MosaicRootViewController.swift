@@ -53,6 +53,9 @@ public final class MosaicRootViewController: NSViewController {
   /// Short status (e.g. "Copied") — no action button, auto-dismisses.
   private var statusToastView: MosaicToastView?
   private var statusToastDismissWork: DispatchWorkItem?
+  /// Arrival notice for a newly generated explanation page — offers one-click jump without stealing focus.
+  private var explanationToastView: MosaicToastView?
+  private var explanationToastDismissWork: DispatchWorkItem?
   private var renderedContextNotice: WorkspaceContextNotice?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
@@ -83,6 +86,7 @@ public final class MosaicRootViewController: NSViewController {
   /// form text, or a half-finished login.
   private let webSessions = WebSessionStore()
   private let taskReviewRouter = TaskReviewRouter()
+  private let explanationPages = ExplanationPageServer()
   private var pendingTaskReviewOpens: [UUID: (url: PlannotatorReviewURL, task: Task<CanvasNodeID, Error>)] = [:]
   private lazy var piTasks = PiTaskRuntime(
     terminals: terminalSessions,
@@ -432,6 +436,10 @@ public final class MosaicRootViewController: NSViewController {
         }
         return try self.taskReviewRouter.prepare(task: task, owner: owner)
       }
+      agentServer.openExplanation = { [weak self] taskID, capability, chart in
+        guard let self else { throw TaskReviewRouter.RouteError.unavailable }
+        return try await self.openExplanation(taskID: taskID, capability: capability, chartJSON: chart)
+      }
       agentServer.openTaskReview = { [weak self] id, capability, url in
         guard let self else { throw TaskReviewRouter.RouteError.invalidSource }
         guard self.taskReviewRouter.taskID(for: id, capability: capability) != nil else {
@@ -601,6 +609,8 @@ public final class MosaicRootViewController: NSViewController {
         genericTasks.endpoint = endpoint
         genericTasks.browser = helper.path
       }
+      let pages = explanationPages
+      Task { try? await pages.restore() }
       self.agentServer = agentServer
     }
   }
@@ -1861,6 +1871,95 @@ public final class MosaicRootViewController: NSViewController {
     return tileID
   }
 
+  private func openExplanation(taskID: UUID, capability: String, chartJSON: String) async throws -> (tileID: CanvasNodeID, url: String) {
+    guard let task = store.tasks.first(where: { $0.id == taskID }) else {
+      throw TaskReviewRouter.RouteError.invalidSource
+    }
+    let owner: CanvasNode?
+    if let loaded = store.canvas.nodes[id: task.sessionTileID] {
+      owner = loaded
+    } else {
+      owner = try await TaskStore.sessionOwner(taskID: task.id)
+    }
+    let configuration = try TaskSessionBinding.configuration(for: owner)
+    switch configuration.tool {
+    case .pi:
+      try piTasks.requireConfirmed(task: task, owner: owner, capability: capability)
+    case .codex:
+      try codexTasks.requireBound(task: task, owner: owner, capability: capability)
+    case .grok:
+      try grokTasks.requireBound(task: task, owner: owner, capability: capability)
+    case .claude:
+      try claudeTasks.requireBound(task: task, owner: owner, capability: capability)
+    case .kiro:
+      try kiroTasks.requireBound(task: task, owner: owner, capability: capability)
+    case .generic:
+      try genericTasks.requireBound(task: task, owner: owner, capability: capability)
+    default:
+      throw TaskReviewRouter.RouteError.unsupportedSession(configuration.tool)
+    }
+    guard let directory = configuration.workingDirectory, !directory.isEmpty else {
+      throw ExplanationChartError.missingDirectory
+    }
+    guard Data(chartJSON.utf8).count <= ExplanationChart.maxJSONBytes else {
+      throw ExplanationChartError.chartTooLarge
+    }
+    let built = try await Task.detached { () throws -> (id: UUID, title: String, html: String) in
+      let patch = try ExplanationDiff.capture(workingDirectory: directory)
+      let prefix = ExplanationDiff.repositoryPrefix(workingDirectory: directory)
+      let chart = try ExplanationChart.freeze(
+        submission: Data(chartJSON.utf8),
+        patch: patch,
+        root: URL(fileURLWithPath: directory, isDirectory: true),
+        repoPrefix: prefix
+      )
+      return (chart.id, chart.tileTitle, chart.pageHTML())
+    }.value
+    let page = try await explanationPages.publish(id: built.id, html: built.html)
+    let tileID = CanvasNodeID()
+    if store.canvas.nodes[id: task.sessionTileID] != nil {
+      store.send(.explanationOpened(id: tileID, taskID: taskID, url: page.absoluteString, title: built.title))
+      guard store.canvas.nodes[id: tileID] != nil else {
+        explanationPages.remove(id: built.id)
+        throw ExplanationChartError.placement(
+          store.taskError ?? "No open space beside the task session.")
+      }
+      if let address = WebAddress(page.absoluteString) {
+        webSessions.open(tileID, address: address)
+      }
+      if let roomID = store.roomID {
+        showExplanationToast(title: built.title, roomID: roomID, tileID: tileID)
+      }
+    } else {
+      do {
+        let context = try await TaskStore.reviewContext(taskID: taskID)
+        guard let frame = TaskReviewPlacement.frame(
+          nextTo: context.owner.frame, avoiding: context.nodes.map(\.frame)
+        ) else {
+          throw ExplanationChartError.placement("No open space beside the task session.")
+        }
+        let node = CanvasNode(
+          id: tileID, kind: .web, title: built.title, frame: frame,
+          content: page.absoluteString, workspaceID: context.owner.workspaceID
+        )
+        try await TaskStore.insertExplanation(node, task: task, expectedOwner: context.owner)
+        if store.canvas.nodes[id: task.sessionTileID] != nil {
+          if store.canvas.nodes[id: tileID] == nil {
+            store.send(.explanationOpened(id: tileID, taskID: taskID, url: page.absoluteString, title: built.title))
+          }
+          if store.canvas.nodes[id: tileID] != nil, let address = WebAddress(page.absoluteString) {
+            webSessions.open(tileID, address: address)
+          }
+        }
+        showExplanationToast(title: built.title, roomID: context.roomID, tileID: tileID)
+      } catch {
+        explanationPages.remove(id: built.id)
+        throw error
+      }
+    }
+    return (tileID, page.absoluteString)
+  }
+
   /// Prime has no agent-side tool that names the plan, so the user picks the
   /// Markdown file. `plannotator-prime` then opens it against the Task's exact session.
   private func chooseMarkdownForPrimeReview(_ ownerID: CanvasNodeID) {
@@ -2564,6 +2663,52 @@ public final class MosaicRootViewController: NSViewController {
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
   }
 
+  /// Prominent arrival notice for a new explanation tile. Stays out of the
+  /// keyboard focus path, and clicking View focuses (or switches rooms to) the tile.
+  private func showExplanationToast(title: String, roomID: UUID, tileID: CanvasNodeID) {
+    let theme = MosaicTheme(tint: store.tint)
+    let host = hostViewForSheets()
+    dismissExplanationToast()
+    let card = MosaicToastView(
+      message: title,
+      systemImage: "arrow.triangle.branch",
+      actionTitle: "View",
+      actionStyle: .primary,
+      dismissible: true
+    )
+    card.onAction = { [weak self] in
+      guard let self else { return }
+      self.dismissExplanationToast()
+      self.store.send(.tileSelected(roomID: roomID, tileID: tileID))
+    }
+    card.onDismiss = { [weak self] in
+      self?.dismissExplanationToast()
+    }
+    card.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(card)
+    NSLayoutConstraint.activate([
+      card.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+      card.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -20),
+    ])
+    card.apply(theme: theme)
+    if let undo = undoToastView, undo.superview === host {
+      host.addSubview(card, positioned: .above, relativeTo: undo)
+    }
+    explanationToastView = card
+    let work = DispatchWorkItem { [weak self] in
+      self?.dismissExplanationToast()
+    }
+    explanationToastDismissWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: work)
+  }
+
+  private func dismissExplanationToast() {
+    explanationToastDismissWork?.cancel()
+    explanationToastDismissWork = nil
+    explanationToastView?.removeFromSuperview()
+    explanationToastView = nil
+  }
+
   /// Shows or hides the undo card to match the store. Every *new* toast —
   /// message or revision — restarts the dismissal timer, so a second deletion
   /// keeps the card up for a full round.
@@ -3091,6 +3236,8 @@ public final class MosaicRootViewController: NSViewController {
     kiroTasks.removeLaunchFiles()
     primeReviews.cancelAll()
     taskReviewRouter.disable()
+    explanationPages.stop()
+    dismissExplanationToast()
     terminalSessions.closeAll()
     windowStreams.closeAll()
     webSessions.closeAll()

@@ -65,6 +65,25 @@ public enum TaskStore {
     }
   }
 
+  public static func insertExplanation(_ page: CanvasNode, task: MosaicTask, expectedOwner: CanvasNode) async throws {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    try await database.write { db in
+      guard page.kind == .web, page.taskReview == nil, WebAddress(page.content) != nil,
+        let storedTask = try MosaicTaskRecord.find(task.id).fetchOne(db),
+        storedTask.sessionTileID == expectedOwner.id.rawValue,
+        let owner = try Tile.find(storedTask.sessionTileID).fetchOne(db),
+        owner.canvasNode.agentConfiguration == expectedOwner.agentConfiguration,
+        page.workspaceID == owner.canvasNode.workspaceID
+      else { throw TaskSessionError.sessionUnavailable }
+      guard try Tile.find(page.id.rawValue).fetchOne(db) == nil else { return }
+      let count = try Tile.where { $0.roomID.eq(owner.roomID) }.fetchAll(db).count
+      try Tile.insert {
+        Tile.from(node: page, roomID: owner.roomID, zIndex: count, createdAt: now, updatedAt: now)
+      }.execute(db)
+    }
+  }
+
   public static func isReview(_ id: CanvasNodeID, taskID: UUID) async throws -> Bool {
     @Dependency(\.defaultDatabase) var database
     return try await database.read { db in
