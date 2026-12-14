@@ -15,8 +15,13 @@ struct LobbyQuickStartTests {
       CanvasNodeKind.note.rawValue,
       CanvasNodeKind.web.rawValue,
       LobbyQuickStart.worktreeActionID,
+      LobbyQuickStart.newWorkspaceActionID,
     ])
     #expect(LobbyQuickStart.worktreeActionID == "mosaic.worktree")
+    #expect(LobbyQuickStart.newWorkspaceActionID == "mosaic.new-workspace")
+    let workspace = LobbyQuickStart.actions.last
+    #expect(workspace?.title == "New workspace…")
+    #expect(workspace?.systemImage == "folder.badge.plus")
     #expect(LobbyQuickStart.headline == "Drop something to start")
     #expect(LobbyQuickStart.subtitle == "Folder → workspace · URL → web tile · Paste → note")
     #expect(

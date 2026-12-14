@@ -43,7 +43,7 @@ struct JumpPaletteCatalogTests {
     )
 
     #expect(items.map(\.section) == [
-      .loadedTile, .loadedTile, .waitingElsewhere, .room, .action,
+      .loadedTile, .loadedTile, .waitingElsewhere, .room, .action, .action,
     ])
     #expect(items[0].title == "Agent · rebase", "waiting tiles on this room come first")
     #expect(items[1].title == "Scratch")
@@ -51,6 +51,9 @@ struct JumpPaletteCatalogTests {
     #expect(items[3].title == "Mosaic")
     #expect(items[3].systemImage == "square.grid.2x2")
     #expect(items[4].destination == .action(.worktree))
+    #expect(items[5].destination == .action(.newWorkspace))
+    #expect(items[5].title == "New workspace…")
+    #expect(items[5].systemImage == "folder.badge.plus")
   }
 
   @Test
@@ -68,6 +71,15 @@ struct JumpPaletteCatalogTests {
 
     let actions = JumpPaletteCatalog.filter(items, query: "worktree")
     #expect(actions.map(\.destination) == [.action(.worktree)])
+
+    let workspace = JumpPaletteCatalog.filter(items, query: "workspace")
+    #expect(workspace.map(\.destination) == [.action(.newWorkspace)])
+
+    let fullscreen = JumpPaletteCatalog.items(
+      loadedTiles: [],
+      includeNewWorkspace: false
+    )
+    #expect(fullscreen.map(\.destination) == [.action(.worktree)])
 
     let rooms = JumpPaletteCatalog.filter(items, query: "mosaic")
     #expect(rooms.map(\.destination) == [.room(otherRoom)])

@@ -29,6 +29,7 @@ enum JumpPaletteAssembly {
     outline: [RoomOutline],
     attention: TileAttentionStore,
     elsewhere: [RoomStore.TileJumpRecord],
+    isPresentingMaximize: Bool = false,
     now: Date = Date()
   ) -> [JumpPaletteItem] {
     let loaded = nodes.map { node -> JumpPaletteSourceTile in
@@ -88,7 +89,8 @@ enum JumpPaletteAssembly {
       loadedTiles: loaded,
       loadedWorkspaces: loadedWorkspaces,
       elsewhereWaiting: remote,
-      rooms: rooms
+      rooms: rooms,
+      includeNewWorkspace: !isPresentingMaximize
     )
   }
 }

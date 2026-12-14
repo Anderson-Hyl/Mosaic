@@ -3522,7 +3522,8 @@ public final class MosaicRootViewController: NSViewController {
       loadedRoomID: store.roomID,
       outline: store.outline,
       attention: terminalSessions.attention,
-      elsewhere: jumpPaletteElsewhere
+      elsewhere: jumpPaletteElsewhere,
+      isPresentingMaximize: store.canvas.isPresentingMaximize
     )
     palette.apply(items: items)
   }

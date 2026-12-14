@@ -62,6 +62,8 @@ public struct LobbyQuickStartRoom: Equatable, Identifiable, Sendable {
 public enum LobbyQuickStart {
   public static let agentActionID = "mosaic.agent"
   public static let worktreeActionID = "mosaic.worktree"
+  /// Same id as the canvas context menu's New workspace… row.
+  public static let newWorkspaceActionID = "mosaic.new-workspace"
   public static let recentLimit = 4
 
   public static let headline = "Drop something to start"
@@ -104,6 +106,11 @@ public enum LobbyQuickStart {
       id: worktreeActionID,
       title: "Worktree…",
       systemImage: "plus.rectangle.on.folder"
+    ),
+    LobbyQuickStartAction(
+      id: newWorkspaceActionID,
+      title: "New workspace…",
+      systemImage: "folder.badge.plus"
     ),
   ]
 
